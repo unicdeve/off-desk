@@ -1,0 +1,17 @@
+{
+  "name": "off-desk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "off-desk": "src/cli.ts"
+  },
+  "scripts": {
+    "start": "bun src/cli.ts start",
+    "test": "bun test test"
+  },
+  "dependencies": {
+    "qrcode-terminal": "^0.12.0",
+    "web-push": "^4.0.0"
+  }
+}
