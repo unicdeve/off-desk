@@ -281,10 +281,10 @@ describe("new tasks", () => {
     const home = join(dir, "defaults-home");
     mkdirSync(join(home, ".claude"), { recursive: true });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ model: "claude-opus-5-5[1m]", effortLevel: "high" }));
-    expect(readDefaults(home)).toEqual({ model: "opus", effort: "high" });
-    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ model: "sonnet", modelSettings: { "claude-opus-5-5": { effortLevel: "high" }, "claude-sonnet-5-5": { effortLevel: "medium" } } }));
-    expect(readDefaults(home)).toEqual({ model: "sonnet", effort: "medium" });
-    expect(readDefaults(join(dir, "nowhere"))).toEqual({ model: "", effort: "" });
+    expect(readDefaults(home)).toEqual({ model: "opus", effort: "high", mode: "manual" });
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ model: "sonnet", permissions: { defaultMode: "auto" }, modelSettings: { "claude-opus-5-5": { effortLevel: "high" }, "claude-sonnet-5-5": { effortLevel: "medium" } } }));
+    expect(readDefaults(home)).toEqual({ model: "sonnet", effort: "medium", mode: "auto" });
+    expect(readDefaults(join(dir, "nowhere"))).toEqual({ model: "", effort: "", mode: "manual" });
   });
   test("a worktree task uses --worktree instead of disabling isolation", () => {
     const args = claudeArgs({ ...task, mode: "manual", worktree: true });

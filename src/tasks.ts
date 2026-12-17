@@ -34,7 +34,7 @@ export function listProjects(home = homedir()): string[] {
 }
 
 /** The model and effort set in Claude Code on this Mac, mapped onto the options the phone offers. */
-export function readDefaults(home = homedir()): { model: string; effort: string } {
+export function readDefaults(home = homedir()): { model: string; effort: string; mode: string } {
   let s: any = {};
   try { s = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8")); } catch {}
   const model = models.find((m) => typeof s.model === "string" && s.model.toLowerCase().includes(m)) ?? "";
@@ -42,7 +42,10 @@ export function readDefaults(home = homedir()): { model: string; effort: string 
   const perModel = Object.entries(s.modelSettings ?? {}).filter(([name]) => model && name.toLowerCase().includes(model)).map(([, v]: any) => v?.effortLevel);
   const wanted = s.effortLevel ?? s.effort ?? perModel.at(-1);
   const effort = (efforts as readonly string[]).find((e) => e === wanted) ?? "";
-  return { model, effort };
+  // Claude Code calls the "ask me first" mode "default". Modes the phone doesn't offer fall back to asking first.
+  const dm = s.permissions?.defaultMode;
+  const mode = (modes as readonly string[]).includes(dm) ? dm : "manual";
+  return { model, effort, mode };
 }
 
 export function claudeArgs({ prompt, mode, worktree, model, effort }: Task, extra: string[] = []): string[] {
