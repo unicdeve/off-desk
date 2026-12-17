@@ -124,9 +124,9 @@ function describe(p) {
     case "Bash": return [i.description || "Run a command", el("pre", { textContent: i.command })];
     case "Edit": {
       const lines = (text, cls, sign) => String(text ?? "").split("\n").map((l) => el("span", { className: cls, textContent: `${sign} ${l}` }));
-      return [`Edit ${file}`, el("pre", {}, el("span", { className: "path", textContent: i.file_path }), ...lines(i.old_string, "del", "-"), ...lines(i.new_string, "add", "+"))];
+      return [`Edit ${file}`, el("pre", { className: "file" }, el("span", { className: "path", textContent: i.file_path }), ...lines(i.old_string, "del", "-"), ...lines(i.new_string, "add", "+"))];
     }
-    case "Write": return [`Write ${file}`, el("pre", {}, el("span", { className: "path", textContent: i.file_path }), String(i.content ?? ""))];
+    case "Write": return [`Write ${file}`, el("pre", { className: "file" }, el("span", { className: "path", textContent: i.file_path }), el("span", { className: "plain", textContent: String(i.content ?? "") }))];
     case "ExitPlanMode": if (i.plan) return ["Start working on this plan?", markdown(i.plan)];
   }
   return [`Use ${p.tool}`, el("pre", { textContent: JSON.stringify(i, null, 2) })];
@@ -181,7 +181,7 @@ function requestCard(p) {
     lock(node, true);
     if (!(await send("/api/decide", { id: p.id, behavior, ...extra }, success))) lock(node, false);
   };
-  node = shell(question ? "question" : "permission", question ? "Question" : "Permission", p,
+  node = shell(question ? "question" : "permission", question ? "Question" : "Needs approval", p,
     () => decide("dismiss", {}, "Dismissed. It's still waiting on your Mac."));
 
   const actions = el("div", { className: "row" });
@@ -197,7 +197,7 @@ function requestCard(p) {
   if (!question) {
     const [title, body] = describe(p);
     node.append(el("div", { className: "title", textContent: title }), body);
-    actions.append(el("button", { type: "button", className: "primary", textContent: "Approve", onclick: () => decide("allow", {}, "Approved") }));
+    actions.append(el("button", { type: "button", className: "primary", textContent: "Allow", onclick: () => decide("allow", {}, "Approved") }));
   } else if (Array.isArray(p.input.questions) && p.input.questions.length) {
     const answer = el("button", { type: "button", className: "primary", textContent: "Send answer", disabled: true });
     const form = questionForm(p.input.questions, () => { answer.disabled = !form.answers(); });
@@ -239,6 +239,17 @@ function item(s, active, menu = false) {
   const more = el("button", { type: "button", className: "icon", ariaLabel: "Actions for " + s.title, onclick: () => openActions(more, s.id) });
   more.append(icon("more"));
   return el("div", { className: "row" }, b, more);
+}
+
+// A tappable card for the Home screen's "waiting for you" list.
+function waitCard(s) {
+  const kind = s.status === "needs" ? "needs" : "finished";
+  const meta = el("span", { className: "meta", title: s.cwd });
+  meta.dataset.project = baseName(s.cwd); // the shared loop in render() keeps the text fresh
+  meta.dataset.at = s.updatedAt;
+  meta.textContent = `${meta.dataset.project} · ${ago(s.updatedAt)}`;
+  const top = el("div", { className: "top" }, el("span", { className: "chip " + kind, textContent: kind === "needs" ? "Needs you" : "Finished" }), meta, icon("chevron"));
+  return el("button", { type: "button", className: "wait", onclick: () => go(s.id) }, top, el("b", { textContent: s.title }));
 }
 
 // Only touch the DOM when the content changed, so a tap isn't lost to a re-render.
@@ -298,7 +309,10 @@ function render() {
   $("home").hidden = !!id;
   $("session").hidden = $("composer").hidden = !id;
   $("title").querySelector("b").textContent = id ? (session?.title ?? "Session") : "off-desk";
-  $("title").querySelector("small").textContent = id ? baseName(session?.cwd) : (state.away ? "Away" : "At your desk");
+  $("title").querySelector("small").textContent = id ? baseName(session?.cwd) : "";
+  $("away").hidden = !!id;
+  $("away").classList.toggle("on", !!state.away);
+  $("away").textContent = state.away ? "Away" : "At desk";
 
   if (shown !== id) {
     if (shown) drafts.set(shown, $("input").value);
@@ -311,7 +325,7 @@ function render() {
 
   if (!id) {
     const waiting = sessions.filter((s) => s.status === "needs" || s.status === "finished");
-    fill($("waiting"), listKey, () => waiting.length ? [el("h2", { textContent: "Waiting for you" }), ...waiting.map((s) => item(s))] : []);
+    fill($("waiting"), listKey, () => waiting.length ? [el("h2", { textContent: `Waiting for you · ${waiting.length}` }), ...waiting.map(waitCard)] : []);
   }
 
   // Keyed, so half-typed reasons and selected answers survive polling and switching sessions.
@@ -396,6 +410,7 @@ $("more").append(icon("more"));
 $("close").append(icon("close"));
 $("new").prepend(icon("compose"));
 $("send").append(icon("send"));
+$("start").append(icon("send"));
 
 $("menu").onclick = () => drawer(true);
 $("close").onclick = $("scrim").onclick = () => drawer(false);
@@ -461,6 +476,19 @@ $("pair").onsubmit = async (e) => {
   if (await send("/api/pair", { code: $("code").value.replace(/\D/g, ""), name })) loadProjects();
 };
 
+function syncTheme() {
+  const pref = localStorage.getItem("theme") || "system";
+  for (const b of $("theme").children) b.setAttribute("aria-pressed", String(b.dataset.theme === pref));
+}
+$("theme").onclick = (e) => {
+  const choice = e.target.closest("button")?.dataset.theme;
+  if (!choice) return;
+  localStorage.setItem("theme", choice);
+  syncTheme();
+  window.applyTheme?.(); // defined by /theme.js
+};
+syncTheme();
+
 $("mode").onclick = async () => {
   $("mode").disabled = true;
   await send("/api/away", { away: !state.away });
@@ -509,7 +537,7 @@ $("task").onsubmit = async (e) => {
   e.preventDefault();
   if ($("start").disabled) return;
   $("start").disabled = true;
-  $("start").textContent = "Starting...";
+  $("start").dataset.busy = "1";
   const dir = $("dir").value;
   try {
     const res = await post("/api/tasks", { dir, prompt: $("prompt").value, mode: $("permission").value });
@@ -523,7 +551,7 @@ $("task").onsubmit = async (e) => {
     // A network failure doesn't tell us whether the task started, so don't invite a blind retry.
     toast(err instanceof TypeError ? "Lost the connection to your Mac. The task may have started: check before sending it again." : err.message, { error: true });
   }
-  $("start").textContent = "Start task";
+  $("start").dataset.busy = "";
   syncStart();
 };
 

@@ -312,6 +312,7 @@ export function startServer(
   const assets: Record<string, string> = {
     "/": "index.html",
     "/app.js": "app.js",
+    "/theme.js": "theme.js",
     "/sw.js": "sw.js",
     "/manifest.webmanifest": "manifest.webmanifest",
     "/icon.png": "icon.png",

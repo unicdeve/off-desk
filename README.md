@@ -59,3 +59,11 @@ Requests show up in the app in both modes. **Away** adds push notifications and 
 ```sh
 bun test test
 ```
+
+The server runs as a background service (`com.off-desk.server`), so after changing anything in `src/` or adding a file to `web/`, restart it:
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.off-desk.server
+```
+
+Don't run `off-desk start` for this. It starts a second server in your terminal, which fails with `EADDRINUSE` because the service already holds the port. Changes to existing files in `web/` only need a reload, but a new file must be added to `assets` in `src/server.ts`, and that needs the restart. Logs are in `~/.off-desk/server.log`.
