@@ -38,7 +38,10 @@ export function readDefaults(home = homedir()): { model: string; effort: string 
   let s: any = {};
   try { s = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8")); } catch {}
   const model = models.find((m) => typeof s.model === "string" && s.model.toLowerCase().includes(m)) ?? "";
-  const effort = (efforts as readonly string[]).find((e) => e === (s.effortLevel ?? s.effort)) ?? "";
+  // Effort is stored per model, under the model's full name. Several versions can match; the newest is listed last.
+  const perModel = Object.entries(s.modelSettings ?? {}).filter(([name]) => model && name.toLowerCase().includes(model)).map(([, v]: any) => v?.effortLevel);
+  const wanted = s.effortLevel ?? s.effort ?? perModel.at(-1);
+  const effort = (efforts as readonly string[]).find((e) => e === wanted) ?? "";
   return { model, effort };
 }
 
