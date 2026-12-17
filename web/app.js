@@ -215,6 +215,7 @@ const route = () => decodeURIComponent(location.hash.match(/^#s\/(.+)$/)?.[1] ??
 const drafts = new Map();
 let messages = { id: null, list: null, key: "" };
 let shown = null; // the session currently on screen
+const sent = new Map(); // session id -> { text, finId }: a reply we sent that the transcript may not show yet
 let startedId = null; // short id of a task we just started, until its session shows up
 
 const drawer = (open) => document.body.classList.toggle("drawer", open);
@@ -353,18 +354,26 @@ function render() {
   const list = [...(messages.list ?? [])];
   // The transcript can lag a moment behind the hook that told us Claude finished.
   if (fin?.message && messages.list && !list.findLast((m) => m.role === "assistant")?.text.includes(fin.message.trim())) list.push({ role: "assistant", text: fin.message });
-  const key = id + messages.key + (fin?.id ?? "") + (messages.list === null);
+  // Show our own reply at once, and keep a working indicator until Claude finishes again.
+  const out = sent.get(id);
+  if (out && fin && fin.id !== out.finId) sent.delete(id);
+  const mine = sent.get(id);
+  if (mine && messages.list && !messages.list.some((m) => m.role === "user" && m.text.trim() === mine.text.trim())) list.push({ role: "user", text: mine.text });
+  const thinking = !!mine || (!fin && session?.status === "working");
+  const key = id + messages.key + (fin?.id ?? "") + (messages.list === null) + (mine?.text ?? "") + thinking;
   const first = !$("messages").dataset.key;
   const changed = $("messages").dataset.key !== key;
   fill($("messages"), key, () => {
     if (messages.list === null) return [el("p", { className: "note", textContent: "Loading..." })];
     if (!list.length) return [el("p", { className: "note", textContent: "No messages yet." })];
-    return list.map((m) => {
+    const nodes = list.map((m) => {
       if (m.role === "user") return el("div", { className: "msg user", textContent: m.text });
       const node = markdown(m.text);
       node.classList.add("msg", "assistant");
       return node;
     });
+    if (thinking) nodes.push(el("div", { className: "typing", role: "status", ariaLabel: "Claude is working" }, el("i"), el("i"), el("i")));
+    return nodes;
   });
   if ((changed && (atBottom || first)) || added) scroller.scrollTop = scroller.scrollHeight;
 
@@ -467,10 +476,13 @@ async function reply(body, success) {
   if (!fin) return;
   $("send").dataset.busy = "1";
   $("send").disabled = $("done").disabled = true;
-  if (await send("/api/reply", { id: fin.id, ...body }, success) && body.message) {
+  const text = body.message;
+  if (text) { sent.set(id, { text, finId: fin.id }); render(); }
+  if (await send("/api/reply", { id: fin.id, ...body }, success) && text) {
     drafts.delete(id);
     if (route() === id) $("input").value = "";
   }
+  else if (text) sent.delete(id); // not delivered: don't pretend it was
   $("send").dataset.busy = "";
   $("done").disabled = false;
   render();

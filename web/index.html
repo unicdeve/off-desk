@@ -151,6 +151,10 @@ legend small{font-weight:400;font-size:13px;color:var(--muted)}
 .msg.user{align-self:flex-end;max-width:88%;background:var(--bubble);color:var(--on-bubble);border-radius:20px 20px 6px 20px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.45}
 .msg.assistant{max-height:none;overflow:visible}
 .msg.assistant pre{max-height:none}
+.typing{align-self:flex-start;display:flex;gap:5px;padding:12px 4px}
+.typing i{width:8px;height:8px;border-radius:50%;background:var(--muted);animation:pulse 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.2s}
+.typing i:nth-child(3){animation-delay:.4s}
 .note{text-align:center;color:var(--muted);font-size:14px;margin:32px 16px}
 .row{display:flex;align-items:center;margin-bottom:2px}
 .row .item{flex:1;min-width:0;margin:0;width:auto}
