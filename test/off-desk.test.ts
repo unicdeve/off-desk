@@ -86,6 +86,45 @@ describe("requests", () => {
     await web("/api/decide", { id: p.id, behavior: "dismiss" });
     await hook;
   });
+  describe("questions", () => {
+    const input = {
+      questions: [
+        { question: "Which fruit?", options: [{ label: "Apple" }, { label: "Mango" }] },
+        { question: "Which colors?", multiSelect: true, options: [{ label: "Red" }, { label: "Blue" }] },
+      ],
+    };
+    test("answers are sent back to Claude with the original input", async () => {
+      const hook = ask("AskUserQuestion", input);
+      const [p] = await waitFor(1);
+      const answers = { "Which fruit?": "Mango", "Which colors?": "Red, Blue" };
+      expect((await web("/api/decide", { id: p.id, behavior: "answer", answers })).status).toBe(204);
+      expect(((await (await hook).json()) as any).hookSpecificOutput.decision).toEqual({
+        behavior: "allow", updatedInput: { ...input, answers },
+      });
+    });
+    for (const [name, answers] of Object.entries({
+      missing: undefined,
+      partial: { "Which fruit?": "Mango" },
+      blank: { "Which fruit?": "Mango", "Which colors?": "  " },
+      "not a string": { "Which fruit?": "Mango", "Which colors?": ["Red"] },
+    }))
+      test(`${name} answers are rejected and the question keeps waiting`, async () => {
+        const hook = ask("AskUserQuestion", input);
+        const [p] = await waitFor(1);
+        expect((await web("/api/decide", { id: p.id, behavior: "answer", answers })).status).toBe(400);
+        expect(await list()).toHaveLength(1);
+        await web("/api/decide", { id: p.id, behavior: "dismiss" });
+        await hook;
+      });
+    test("a Bash request can't be 'answered'", async () => {
+      const hook = ask();
+      const [p] = await waitFor(1);
+      expect((await web("/api/decide", { id: p.id, behavior: "answer", answers: {} })).status).toBe(400);
+      await web("/api/decide", { id: p.id, behavior: "dismiss" });
+      await hook;
+    });
+  });
+
   test("PostToolUse clears only the matching call", async () => {
     const one = ask("Bash", { command: "one" }), two = ask("Bash", { command: "two" });
     await waitFor(2);

@@ -1,6 +1,6 @@
 # off-desk
 
-Approve or deny Claude Code permission requests from your phone.
+Approve or deny Claude Code permission requests, and answer its multiple-choice questions, from your phone.
 
 ## Setup
 
@@ -48,7 +48,6 @@ Requests show up in the app in both modes. **Away** adds push notifications and 
 
 ## Known limitations
 
-- Claude's multiple-choice questions can't be answered from the phone yet.
 - If you approve a long-running command on the Mac, its card stays until the command finishes.
 - A closed MacBook lid will still put the Mac to sleep.
 - Claude Code only. Codex is planned.

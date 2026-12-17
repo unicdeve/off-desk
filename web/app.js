@@ -15,17 +15,57 @@ function describe(p) {
   if (p.tool === "Edit") return `${i.file_path}\n\n--- remove\n${i.old_string}\n\n+++ add\n${i.new_string}`;
   if (p.tool === "Write") return `${i.file_path}\n\n${i.content}`;
   if (p.tool === "ExitPlanMode" && i.plan) return i.plan;
-  if (p.tool === "AskUserQuestion" && Array.isArray(i.questions))
-    return i.questions.map((q) => q.question + "\n" + (q.options || []).map((o) => "  - " + o.label).join("\n")).join("\n\n");
   return JSON.stringify(i, null, 2);
+}
+
+// Builds the options for each question. answers() returns null until every question has one.
+function questionForm(questions, onChange) {
+  const fields = questions.map((q) => {
+    const selected = new Set();
+    const other = el("input", { type: "text", placeholder: "Other..." });
+    const buttons = (q.options || []).map((o) => {
+      const b = el("button", { type: "button", className: "option" }, el("span", { textContent: o.label }));
+      if (o.description && o.description !== o.label) b.append(el("small", { textContent: o.description }));
+      if (o.preview) b.append(el("code", { textContent: o.preview }));
+      b.onclick = () => {
+        if (q.multiSelect) selected.has(o.label) ? selected.delete(o.label) : selected.add(o.label);
+        else { selected.clear(); selected.add(o.label); other.value = ""; }
+        sync();
+      };
+      return [o.label, b];
+    });
+    function sync() {
+      for (const [label, b] of buttons) {
+        b.classList.toggle("selected", selected.has(label));
+        b.setAttribute("aria-pressed", selected.has(label));
+      }
+      onChange();
+    }
+    other.oninput = () => {
+      if (!q.multiSelect && other.value.trim()) selected.clear();
+      sync();
+    };
+    const node = el("fieldset", {},
+      el("legend", { textContent: q.question + (q.multiSelect ? " (pick any)" : "") }),
+      ...buttons.map(([, b]) => b), other);
+    const value = () => [...selected, other.value.trim()].filter(Boolean).join(", ");
+    return { q, node, value };
+  });
+  return {
+    nodes: fields.map((f) => f.node),
+    answers() {
+      if (fields.some((f) => !f.value())) return null;
+      return Object.fromEntries(fields.map((f) => [f.q.question, f.value()]));
+    },
+  };
 }
 
 function card(p) {
   const note = el("textarea", { rows: 2, placeholder: "Tell Claude what to do instead (optional)" });
-  const decide = async (behavior) => {
+  const decide = async (behavior, extra = {}) => {
     $("error").textContent = "";
     try {
-      const res = await post("/api/decide", { id: p.id, behavior, message: note.value });
+      const res = await post("/api/decide", { id: p.id, behavior, message: note.value, ...extra });
       if (!res.ok) $("error").textContent = await res.text();
     } catch {
       $("error").textContent = "Can't reach your Mac. Nothing was sent.";
@@ -35,12 +75,21 @@ function card(p) {
   const question = p.tool === "AskUserQuestion";
   const row = el("div", { className: "row" },
     el("button", { className: "deny", textContent: "Deny", onclick: () => decide("deny") }));
+  let body = [el("pre", { textContent: describe(p) })];
   if (!question) row.append(el("button", { className: "allow", textContent: "Approve", onclick: () => decide("allow") }));
+  else if (Array.isArray(p.input.questions) && p.input.questions.length) {
+    const send = el("button", { className: "allow", textContent: "Send answer", disabled: true });
+    const form = questionForm(p.input.questions, () => { send.disabled = !form.answers(); });
+    send.onclick = () => { const answers = form.answers(); if (answers) decide("answer", { answers }); };
+    body = form.nodes;
+    row.append(send);
+    note.placeholder = "Denying? Tell Claude why (optional)";
+  }
   const time = new Date(p.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return el("div", { className: "card" },
     el("div", { className: "meta", textContent: `${p.cwd.split("/").pop()} · ${time}`, title: p.cwd }),
-    el("div", { className: "tool", textContent: question ? "Claude has a question (answer it on your Mac)" : `Claude wants to use ${p.tool}` }),
-    el("pre", { textContent: describe(p) }),
+    el("div", { className: "tool", textContent: question ? "Claude has a question" : `Claude wants to use ${p.tool}` }),
+    ...body,
     note, row,
     el("button", { className: "quiet", textContent: "Dismiss, I'll handle it on the Mac", onclick: () => decide("dismiss") }));
 }

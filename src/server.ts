@@ -12,6 +12,26 @@ type HookEvent = {
   tool_input?: unknown;
 };
 
+type Question = { question: string };
+
+function questionsIn(input: unknown): Question[] {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  return Array.isArray(qs) ? qs.filter((q): q is Question => typeof q?.question === "string") : [];
+}
+
+/** One non-empty answer per question, and nothing else. Null if that's not what we got. */
+function validAnswers(input: unknown, raw: unknown): Record<string, string> | null {
+  const questions = questionsIn(input);
+  if (!questions.length || typeof raw !== "object" || raw === null) return null;
+  const entries: [string, string][] = [];
+  for (const { question } of questions) {
+    const value = Object.hasOwn(raw, question) ? (raw as Record<string, unknown>)[question] : null;
+    if (typeof value !== "string" || !value.trim()) return null;
+    entries.push([question, value.trim()]);
+  }
+  return Object.fromEntries(entries);
+}
+
 type Pending = {
   id: string;
   session: string;
@@ -61,10 +81,11 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
 
   function notify(p: Pending) {
     const input = p.input as Record<string, unknown> | null;
+    const question = p.tool === "AskUserQuestion" ? questionsIn(input)[0]?.question : undefined;
     const detail = String(input?.command ?? input?.file_path ?? input?.url ?? "");
     const payload = {
-      title: `${basename(p.cwd)}: ${p.tool}`,
-      body: detail.slice(0, 180) || "Claude is waiting for you",
+      title: `${basename(p.cwd)}: ${question ? "Claude has a question" : p.tool}`,
+      body: (question ?? detail).slice(0, 180) || "Claude is waiting for you",
     };
     for (const d of state.devices) if (d.push) send(d, payload).catch(() => {});
   }
@@ -270,8 +291,12 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
           const p = pending.get(body.id);
           if (!p) return new Response("This request is no longer waiting.", { status: 410 });
           if (body.behavior === "allow") {
-            if (p.tool === "AskUserQuestion") return new Response("Questions have to be answered on the Mac for now.", { status: 400 });
+            if (p.tool === "AskUserQuestion") return new Response("Pick an answer first.", { status: 400 });
             p.finish({ behavior: "allow" });
+          } else if (body.behavior === "answer") {
+            const answers = p.tool === "AskUserQuestion" ? validAnswers(p.input, body.answers) : null;
+            if (!answers) return new Response("Every question needs an answer.", { status: 400 });
+            p.finish({ behavior: "allow", updatedInput: { ...(p.input as object), answers } });
           } else if (body.behavior === "deny") {
             const note = String(body.message ?? "").trim();
             p.finish({ behavior: "deny", message: note || "The user denied this from their phone." });
