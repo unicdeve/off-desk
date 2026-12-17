@@ -10,11 +10,13 @@ const { startServer } = await import("../src/server");
 const { withHooks, withoutHooks } = await import("../src/install");
 const { claudeArgs, listProjects } = await import("../src/tasks");
 
-const { messageFrom, transcripts } = await import("../src/sessions");
+const { contextFrom, messageFrom, transcripts } = await import("../src/sessions");
 
 const started: object[] = [];
 let startError: string | null = null;
+const compacted: string[] = [];
 const fakeTasks = {
+  compact: async (id: string) => { compacted.push(id); },
   listProjects: () => ["/code/api"],
   startTask: async (task: object) => {
     if (startError) throw new Error(startError);
@@ -41,10 +43,12 @@ const waitFor = async (n: number) => {
   throw new Error(`never saw ${n} pending`);
 };
 
+const removed: string[] = [];
 beforeAll(async () => {
   s = startServer({ hook: 0, web: 0 }, async () => locked, fakeTasks, {
     list: () => [{ id: "known", title: "Fix login", cwd: "/code/api", updatedAt: 1 }],
     messages: (id: string) => (id === "known" ? [{ role: "user" as const, text: "hi" }] : null),
+    remove: (id: string) => id === "known" && (removed.push(id), true),
   });
   const { code } = (await (await local("/pair", {})).json()) as any;
   const res = await web("/api/pair", { code });
@@ -300,6 +304,35 @@ describe("sessions", () => {
     await local("/hook", { hook_event_name: "Stop", session_id: "brand-new" });
     await hook;
   });
+  test("archiving hides an idle session until restored", async () => {
+    const get = async () => ((await (await web("/api/state")).json()) as any).sessions.find((s: any) => s.id === "known");
+    expect((await web("/api/archive", { id: "nope" })).status).toBe(404);
+    expect((await web("/api/archive", { id: "known" })).status).toBe(204);
+    expect((await get()).archived).toBe(true);
+    await event("UserPromptSubmit");
+    expect((await get()).archived).toBe(false);
+    await event("SessionEnd");
+    expect((await web("/api/archive", { id: "known", archived: false })).status).toBe(204);
+    expect((await get()).archived).toBe(false);
+  });
+  test("compacting needs a paired device and an idle, known session", async () => {
+    expect((await web("/api/compact", { id: "known" }, "")).status).toBe(401);
+    expect((await web("/api/compact", { id: "nope" })).status).toBe(404);
+    await event("UserPromptSubmit");
+    expect((await web("/api/compact", { id: "known" })).status).toBe(409);
+    await event("SessionEnd");
+    expect((await web("/api/compact", { id: "known" })).status).toBe(204);
+    expect(compacted).toEqual(["known"]);
+  });
+  test("deleting needs a paired device and an idle, known session", async () => {
+    expect((await web("/api/delete", { id: "known" }, "")).status).toBe(401);
+    expect((await web("/api/delete", { id: "nope" })).status).toBe(404);
+    await event("UserPromptSubmit");
+    expect((await web("/api/delete", { id: "known" })).status).toBe(409);
+    await event("SessionEnd");
+    expect((await web("/api/delete", { id: "known" })).status).toBe(204);
+    expect(removed).toEqual(["known"]);
+  });
   test("messages need a paired device and a known session", async () => {
     expect((await web("/api/messages?session=known", undefined, "")).status).toBe(401);
     expect((await web("/api/messages?session=../../etc/passwd")).status).toBe(404);
@@ -321,6 +354,12 @@ describe("transcripts", () => {
     expect(messageFrom(user("background job done", { origin: { kind: "task-notification" } }))).toBeNull();
     expect(messageFrom({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "sub" }] } })).toBeNull();
     expect(messageFrom({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] } })).toBeNull();
+  });
+  test("reads how full the context window is from the last usage", () => {
+    const usage = (n: number) => ({ type: "assistant", message: { usage: { input_tokens: 1, cache_read_input_tokens: n, cache_creation_input_tokens: 9 } } });
+    expect(contextFrom([usage(10), usage(90)])).toEqual({ tokens: 100, limit: 400_000 });
+    expect(contextFrom([usage(500_000)])?.limit).toBe(1_000_000);
+    expect(contextFrom([{ type: "user" }])).toBeUndefined();
   });
   test("lists interactive sessions with their title, and skips scripted ones", () => {
     const root = join(dir, "projects");

@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
 import { transcripts } from "./sessions";
-import { listProjects, modes, startTask, type Mode } from "./tasks";
+import { compactSession, listProjects, modes, startTask, type Mode } from "./tasks";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
 type HookEvent = {
@@ -58,7 +58,7 @@ type Pending = {
 export function startServer(
   ports = { hook: hookPort, web: webPort },
   readLock = isScreenLocked,
-  tasks = { listProjects, startTask },
+  tasks: { listProjects: typeof listProjects; startTask: typeof startTask; compact?: typeof compactSession } = { listProjects, startTask, compact: compactSession },
   sessions = transcripts(),
 ) {
   const state = loadState();
@@ -66,6 +66,7 @@ export function startServer(
   const finished = new Map<string, Finished>();
   // Sessions where Claude is in the middle of a turn, going by the hooks we've seen.
   const working = new Map<string, number>();
+  const compacting = new Set<string>();
   let pairing: { code: string; expires: number; attempts: number } | null = null;
   let caffeinate: ReturnType<typeof Bun.spawn> | null = null;
 
@@ -247,11 +248,13 @@ export function startServer(
     const done = new Set([...finished.values()].map((f) => f.session));
     const status = (id: string) =>
       needs.has(id) ? "needs" : done.has(id) ? "finished" : Date.now() - (working.get(id) ?? 0) < 30 * 60_000 ? "working" : "idle";
-    const list = sessions.list().map((s) => ({ ...s, status: status(s.id) }));
+    const archived = new Set(state.archived);
+    // Archiving only hides a session while it's idle, so a request that needs you is never buried.
+    const list = sessions.list().map((s) => ({ ...s, status: status(s.id), archived: archived.has(s.id) && status(s.id) === "idle" }));
     // Something can be waiting on you before its transcript is readable. It still needs a place in the list.
     for (const x of [...pending.values(), ...finished.values()]) {
       if (list.some((s) => s.id === x.session)) continue;
-      list.unshift({ id: x.session, title: basename(x.cwd), cwd: x.cwd, updatedAt: x.createdAt, status: status(x.session) });
+      list.unshift({ id: x.session, title: basename(x.cwd), cwd: x.cwd, updatedAt: x.createdAt, status: status(x.session), archived: false });
     }
     return list;
   }
@@ -394,6 +397,44 @@ export function startServer(
         case "/api/away":
           setAway(body.away === true);
           return Response.json({ away: state.away });
+        case "/api/archive": {
+          if (typeof body.id !== "string" || !sessions.list().some((s) => s.id === body.id)) return new Response("No such session.", { status: 404 });
+          const rest = (state.archived ?? []).filter((id) => id !== body.id);
+          state.archived = body.archived === false ? rest : [...rest, body.id];
+          saveState(state);
+          return new Response(null, { status: 204 });
+        }
+        case "/api/delete": {
+          const id = body.id;
+          if (typeof id !== "string") return new Response("No such session.", { status: 404 });
+          const busy = [...pending.values()].some((p) => p.session === id) || [...finished.values()].some((f) => f.session === id) ||
+            Date.now() - (working.get(id) ?? 0) < 30 * 60_000;
+          if (busy) return new Response("Claude is still using this session. Try again when it's idle.", { status: 409 });
+          if (!sessions.remove(id)) return new Response("No such session.", { status: 404 });
+          if (state.archived?.includes(id)) {
+            state.archived = state.archived.filter((x) => x !== id);
+            saveState(state);
+          }
+          return new Response(null, { status: 204 });
+        }
+        case "/api/compact": {
+          const session = typeof body.id === "string" ? sessions.list().find((s) => s.id === body.id) : undefined;
+          if (!session) return new Response("No such session.", { status: 404 });
+          const busy = [...pending.values()].some((p) => p.session === session.id) || [...finished.values()].some((f) => f.session === session.id) ||
+            Date.now() - (working.get(session.id) ?? 0) < 30 * 60_000;
+          if (busy) return new Response("Claude is still using this session. Compact it once it's idle.", { status: 409 });
+          if (compacting.has(session.id)) return new Response("Already compacting.", { status: 409 });
+          compacting.add(session.id);
+          try {
+            await tasks.compact?.(session.id, session.cwd);
+          } catch (e: any) {
+            console.error("could not compact:", e.message);
+            return new Response(`Couldn't compact: ${e.message}`, { status: 502 });
+          } finally {
+            compacting.delete(session.id);
+          }
+          return new Response(null, { status: 204 });
+        }
         case "/api/decide": {
           const p = pending.get(body.id);
           if (!p) return new Response("This request is no longer waiting.", { status: 410 });

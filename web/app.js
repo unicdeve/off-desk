@@ -15,12 +15,14 @@ const icons = {
   close: "M6 6l12 12M18 6L6 18",
   send: "M12 19V5M6 11l6-6 6 6",
   menu: "M4 7h16M4 12h16M4 17h10",
+  chevron: "M9 6l6 6-6 6",
+  more: "M12 5h.01M12 12h.01M12 19h.01",
   compose: "M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": name === "more" ? "3" : "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
   const path = document.createElementNS(ns, "path");
   path.setAttribute("d", icons[name]);
   svg.append(path);
@@ -223,15 +225,20 @@ function go(id) {
   location.hash = hash;
 }
 
-const sections = [["needs", "Needs you"], ["finished", "Finished"], ["working", "Working"], ["idle", "Recent"]];
+const sections = [["needs", "Needs you"], ["finished", "Finished"], ["working", "Working"], ["idle", "Recent"], ["archived", "Archived"]];
+let archivedOpen = false; // the Archived section starts collapsed
+const groupOf = (s) => (s.archived ? "archived" : s.status);
 const labels = { needs: "Waiting for you", finished: "Ready for a reply", working: "Working" };
 
-function item(s, active) {
+function item(s, active, menu = false) {
   const sub = [baseName(s.cwd), labels[s.status] ?? ago(s.updatedAt)].join(" · ");
   const b = el("button", { type: "button", className: "item" + (active ? " active" : ""), onclick: () => go(s.id) },
     el("span", { className: "dot" }), el("span", { className: "text" }, el("b", { textContent: s.title }), el("small", { textContent: sub })));
   b.dataset.status = s.status;
-  return b;
+  if (!menu) return b;
+  const more = el("button", { type: "button", className: "icon", ariaLabel: "Actions for " + s.title, onclick: () => openActions(more, s.id) });
+  more.append(icon("more"));
+  return el("div", { className: "row" }, b, more);
 }
 
 // Only touch the DOM when the content changed, so a tap isn't lost to a re-render.
@@ -277,12 +284,17 @@ function render() {
   $("badge").hidden = !elsewhere;
   $("badge").textContent = elsewhere;
 
-  const listKey = JSON.stringify([id, sessions.map((s) => [s.id, s.title, s.status, ago(s.updatedAt)])]);
+  const listKey = JSON.stringify([id, archivedOpen, sessions.map((s) => [s.id, s.title, s.status, s.archived, ago(s.updatedAt)])]);
   fill($("sessions"), listKey, () => sections.flatMap(([status, label]) => {
-    const group = sessions.filter((s) => s.status === status);
-    return group.length ? [el("h2", { textContent: label }), ...group.map((s) => item(s, s.id === id))] : [];
+    const group = sessions.filter((s) => groupOf(s) === status);
+    if (!group.length) return [];
+    if (status !== "archived") return [el("h2", { textContent: label }), ...group.map((s) => item(s, s.id === id, true))];
+    const toggle = el("button", { type: "button", className: "fold", ariaExpanded: String(archivedOpen), onclick: () => { archivedOpen = !archivedOpen; render(); } },
+      icon("chevron"), el("span", { textContent: `${label} (${group.length})` }));
+    return [toggle, ...(archivedOpen ? group.map((s) => item(s, s.id === id, true)) : [])];
   }));
 
+  $("more").hidden = !session;
   $("home").hidden = !!id;
   $("session").hidden = $("composer").hidden = !id;
   $("title").querySelector("b").textContent = id ? (session?.title ?? "Session") : "off-desk";
@@ -342,6 +354,18 @@ function render() {
   });
   if ((changed && (atBottom || first)) || added) scroller.scrollTop = scroller.scrollHeight;
 
+  const ctx = session?.context;
+  $("context").hidden = !ctx;
+  if (ctx) {
+    const pct = Math.min(100, Math.round((ctx.tokens / ctx.limit) * 100));
+    const k = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
+    $("context-text").textContent = `Context ${pct}% · ${k(ctx.tokens)} / ${k(ctx.limit)}`;
+    $("context").querySelector("i").style.width = pct + "%";
+    $("context").classList.toggle("high", pct >= 80);
+    $("compact").disabled = session.status !== "idle" || $("compact").dataset.busy === "1";
+    $("compact").title = session.status === "idle" ? "" : "Available once Claude is idle";
+  }
+
   const needs = state.pending.some((p) => p.session === id);
   $("reply").hidden = $("done").hidden = !fin;
   $("hint").hidden = !!fin;
@@ -368,16 +392,50 @@ async function refresh() {
 }
 
 $("menu").prepend(icon("menu"));
-$("compose").append(icon("compose"));
+$("more").append(icon("more"));
 $("close").append(icon("close"));
 $("new").prepend(icon("compose"));
 $("send").append(icon("send"));
 
 $("menu").onclick = () => drawer(true);
 $("close").onclick = $("scrim").onclick = () => drawer(false);
-$("new").onclick = $("compose").onclick = () => go(null);
+$("new").onclick = () => go(null);
 addEventListener("hashchange", () => { render(); if (!route()) loadProjects(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") drawer(false); });
+
+async function archive(s) {
+  if (await send("/api/archive", { id: s.id, archived: !s.archived }, s.archived ? "Restored" : "Archived") && !s.archived && route() === s.id) go(null);
+}
+async function remove(s) {
+  if (!confirm(`Delete "${s.title}"? This removes the conversation from your Mac and can't be undone.`)) return;
+  if (await send("/api/delete", { id: s.id }, "Deleted") && route() === s.id) go(null);
+}
+function openActions(anchor, id) {
+  const s = state.sessions.find((s) => s.id === id);
+  if (!s) return;
+  const menu = $("actions");
+  const choose = (fn) => () => { menu.hidePopover(); fn(s); };
+  menu.replaceChildren(
+    el("button", { type: "button", role: "menuitem", textContent: s.archived ? "Restore" : "Archive", onclick: choose(archive) }),
+    el("button", { type: "button", role: "menuitem", className: "danger", textContent: "Delete", onclick: choose(remove) }),
+  );
+  menu.showPopover();
+  const a = anchor.getBoundingClientRect();
+  const m = menu.getBoundingClientRect();
+  menu.style.top = Math.min(a.bottom + 4, innerHeight - m.height - 8) + "px";
+  menu.style.left = Math.max(8, Math.min(a.right - m.width, innerWidth - m.width - 8)) + "px";
+}
+$("compact").onclick = async () => {
+  const id = route();
+  $("compact").dataset.busy = "1";
+  $("compact").disabled = true;
+  $("compact").textContent = "Compacting...";
+  await send("/api/compact", { id }, "Conversation compacted");
+  $("compact").dataset.busy = "";
+  $("compact").textContent = "Compact";
+  render();
+};
+$("more").onclick = () => openActions($("more"), route());
 
 $("input").oninput = () => { $("send").disabled = !$("input").value.trim(); };
 async function reply(body, success) {

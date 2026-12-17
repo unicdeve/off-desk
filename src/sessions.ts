@@ -1,9 +1,10 @@
 // Reads Claude Code's transcripts, so the app can list sessions and show their conversations.
-import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type Session = { id: string; title: string; cwd: string; updatedAt: number };
+export type Context = { tokens: number; limit: number };
+export type Session = { id: string; title: string; cwd: string; updatedAt: number; context?: Context };
 export type Message = { role: "user" | "assistant"; text: string };
 
 const interactive = new Set(["cli", "claude-vscode"]);
@@ -60,6 +61,16 @@ export function messageFrom(row: any): Message | null {
   return text ? { role: "user", text } : null;
 }
 
+/** How much of the context window the latest turn filled, going by the last reported usage. */
+export function contextFrom(rows: any[]): Context | undefined {
+  const usage = rows.findLast((r) => r.type === "assistant" && !r.isSidechain && r.message?.usage)?.message.usage;
+  if (!usage) return undefined;
+  const tokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+  if (!tokens) return undefined;
+  // Claude settings cap the working window at 400k, though the model's own is 1M. Past 400k, show the full 1M.
+  return { tokens, limit: tokens > 400_000 ? 1_000_000 : 400_000 };
+}
+
 function describe(path: string, id: string, updatedAt: number): Session | null {
   const head = readRows(path, 512 * 1024, "start");
   const first = head.find((r) => r.type === "user" && r.entrypoint);
@@ -67,7 +78,8 @@ function describe(path: string, id: string, updatedAt: number): Session | null {
   const named = (rows: any[]) =>
     rows.findLast((r) => r.type === "custom-title" && r.customTitle)?.customTitle ??
     rows.findLast((r) => r.type === "ai-title" && r.aiTitle)?.aiTitle;
-  let title = named(readRows(path, 256 * 1024, "end")) ?? named(head);
+  const tail = readRows(path, 256 * 1024, "end");
+  let title = named(tail) ?? named(head);
   if (!title) {
     for (const row of head) {
       const m = messageFrom(row);
@@ -75,7 +87,7 @@ function describe(path: string, id: string, updatedAt: number): Session | null {
     }
   }
   if (!title) return null;
-  return { id, title: String(title).replace(/\s+/g, " ").slice(0, 120), cwd: first.cwd, updatedAt };
+  return { id, title: String(title).replace(/\s+/g, " ").slice(0, 120), cwd: first.cwd, updatedAt, context: contextFrom(tail) };
 }
 
 export function transcripts(root = join(homedir(), ".claude", "projects"), limit = 40) {
@@ -147,5 +159,17 @@ export function transcripts(root = join(homedir(), ".claude", "projects"), limit
     return out.slice(-80);
   }
 
-  return { list, messages };
+  /** Deletes a listed session's transcript (and its side files). False if there's no such session. */
+  function remove(id: string): boolean {
+    list();
+    const path = paths.get(id);
+    if (!path) return false;
+    rmSync(path, { force: true });
+    rmSync(path.replace(/\.jsonl$/, ""), { recursive: true, force: true });
+    cache.delete(path);
+    listedAt = 0;
+    return true;
+  }
+
+  return { list, messages, remove };
 }

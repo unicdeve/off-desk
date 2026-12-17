@@ -61,3 +61,14 @@ export async function startTask(task: Task, extra: string[] = []): Promise<strin
   if (code !== 0 || !id) throw new Error((stderr.trim() || stdout.trim() || `claude exited with code ${code}`).slice(-400));
   return id;
 }
+
+/** Compacts an idle session's conversation by resuming it headlessly with /compact. */
+export async function compactSession(id: string, dir: string): Promise<void> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE") && !k.startsWith("OFF_DESK")));
+  const shell = process.env.SHELL || "/bin/zsh";
+  const proc = Bun.spawn([shell, "-l", "-i", "-c", 'exec claude -p --resume "$1" "/compact"', "off-desk", id], {
+    cwd: dir, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 180_000,
+  });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error((stderr.trim() || stdout.trim() || `claude exited with code ${code}`).slice(-400));
+}

@@ -83,6 +83,9 @@ pre .add{display:block;color:var(--green-text,var(--green))}
 .message pre{margin:0 0 10px}
 .message code:not(pre code){font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--fill);padding:1px 5px;border-radius:6px}
 .message .h{font-weight:600}
+.fold{display:flex;align-items:center;gap:4px;width:100%;min-height:40px;margin-top:12px;padding:0 6px;background:transparent;color:var(--muted);font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;text-align:left}
+.fold svg{width:16px;height:16px;transition:transform .15s}
+.fold[aria-expanded=true] svg{transform:rotate(90deg)}
 .row{display:flex;gap:8px;margin-top:12px}.row>*{flex:1}
 .reply{margin-top:12px;display:flex;gap:8px;align-items:flex-end}
 .reply textarea{resize:none;min-height:48px;max-height:160px;field-sizing:content}
@@ -127,6 +130,20 @@ legend small{font-weight:400;font-size:13px;color:var(--muted)}
 .msg.assistant{max-height:none;overflow:visible}
 .msg.assistant pre{max-height:none}
 .note{text-align:center;color:var(--muted);font-size:14px;margin:32px 16px}
+.row{display:flex;align-items:center;margin-bottom:2px}
+.row .item{flex:1;min-width:0;margin:0;width:auto}
+.row .icon{flex:none;width:40px;min-height:40px;margin-right:-4px}
+header .icon[hidden]{display:grid !important;visibility:hidden}
+#actions{position:fixed;inset:auto;margin:0;padding:6px;min-width:180px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);box-shadow:0 8px 30px rgb(0 0 0/.25)}
+#actions button{display:block;width:100%;min-height:44px;padding:0 12px;text-align:left;font-size:16px;font-weight:400;background:transparent;color:var(--text);border-radius:10px}
+#actions button:active{background:var(--fill)}
+#actions .danger{color:var(--red)}
+@media (prefers-color-scheme:dark){#actions .danger{color:var(--red-text)}}
+#context{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:13px;color:var(--muted)}
+#context .bar{flex:1;height:6px;border-radius:3px;background:var(--fill);overflow:hidden}
+#context .bar i{display:block;height:100%;background:var(--accent,var(--green));border-radius:3px}
+#context.high .bar i{background:var(--red)}
+#context button{min-height:32px;padding:0 12px;font-size:13px}
 #composer{padding:8px 12px calc(env(safe-area-inset-bottom) + 10px);border-top:1px solid var(--line)}
 #composer .reply{margin:0}
 #composer .hint{margin:8px 4px;text-align:center}
@@ -179,7 +196,7 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
   <header>
     <button class="icon" id="menu" aria-label="Sessions"><span id="badge" hidden></span></button>
     <div id="title"><b></b><small></small></div>
-    <button class="icon" id="compose" aria-label="New task"></button>
+    <button class="icon" id="more" aria-label="Session actions" aria-haspopup="menu" hidden></button>
   </header>
   <div class="banner" id="offline" role="alert" hidden><span>Can't reach your Mac. Is Tailscale on, and the Mac awake?</span></div>
   <div id="scroll">
@@ -205,6 +222,7 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
     </div>
   </div>
   <div id="composer" hidden>
+    <div id="context" hidden><span id="context-text"></span><div class="bar"><i></i></div><button type="button" class="quiet" id="compact">Compact</button></div>
     <div class="reply" id="reply"><textarea id="input" rows="1" placeholder="Reply to Claude..." aria-label="Reply to Claude"></textarea><button type="button" class="primary" id="send" aria-label="Send" disabled></button></div>
     <button type="button" class="quiet" id="done">No reply needed</button>
     <p class="hint" id="hint"></p>
@@ -226,6 +244,7 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
   </footer>
 </aside>
 
+<div id="actions" popover role="menu"></div>
 <div id="toast" popover="manual" role="status"></div>
 <script src="/app.js"></script>
 </html>
