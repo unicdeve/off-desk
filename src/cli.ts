@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import qrcode from "qrcode-terminal";
 import { home, hookUrl, loadState, webPort } from "./config";
+import { currentUser, lidReady, sudoersPath, sudoersRule } from "./lid";
 import { updateSettings, withHooks, withoutHooks } from "./install";
 import { startServer } from "./server";
 
@@ -59,6 +60,7 @@ const commands: Record<string, () => unknown> = {
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>AbandonProcessGroup</key><true/>
   <key>StandardOutPath</key><string>${log}</string>
   <key>StandardErrorPath</key><string>${log}</string>
 </dict></plist>
@@ -87,6 +89,7 @@ New Claude Code sessions will use off-desk. Restart any that are already open.`)
 
   uninstall() {
     if (existsSync(settingsPath)) updateSettings(settingsPath, withoutHooks);
+    if (lidReady()) Bun.spawnSync(["/usr/bin/sudo", "/bin/rm", "-f", sudoersPath], { stdio: ["inherit", "inherit", "inherit"] });
     Bun.spawnSync(["launchctl", "bootout", `${domain}/${label}`]);
     rmSync(plistPath, { force: true });
     console.log(`Removed the hooks and the background service. Paired devices and keys are still in ${home}.`);
@@ -133,9 +136,38 @@ On your iPhone (with Tailscale on):
     console.log(arg === "on" ? "Away mode will turn on when you lock your Mac." : "Auto-away is off. Use `off-desk away` and `off-desk back`.");
   },
 
+  async lid() {
+    const arg = process.argv[3];
+    if (arg !== "on" && arg !== "off") {
+      console.error("Usage: off-desk lid on|off");
+      process.exit(1);
+    }
+    if (arg === "on") {
+      if (!lidReady()) {
+        // Allows this user to run exactly two commands as root, without a password. Checked before it's installed.
+        const tmp = join(home, "sudoers.tmp");
+        writeFileSync(tmp, sudoersRule(currentUser()), { mode: 0o600 });
+        console.log(`This needs your password once, to allow \`pmset -a disablesleep 0|1\` without one (${sudoersPath}).`);
+        const ok = Bun.spawnSync(["/usr/bin/sudo", "/bin/sh", "-c",
+          `/usr/sbin/visudo -cf "$1" >/dev/null && /usr/bin/install -m 440 -o root -g wheel "$1" ${sudoersPath}`, "sh", tmp],
+          { stdio: ["inherit", "inherit", "inherit"] }).exitCode === 0;
+        rmSync(tmp, { force: true });
+        if (!ok) { console.error("Not enabled."); process.exit(1); }
+      }
+      await call("/lid", { on: true });
+      console.log("On. While Away, your Mac stays awake with the lid closed. Under 20% battery it sleeps as usual.");
+      console.log("Keep it somewhere it can breathe: a closed, running laptop in a bag gets hot.");
+    } else {
+      await call("/lid", { on: false });
+      if (lidReady()) Bun.spawnSync(["/usr/bin/sudo", "/bin/rm", "-f", sudoersPath], { stdio: ["inherit", "inherit", "inherit"] });
+      console.log("Off. Closing the lid sleeps the Mac again.");
+    }
+  },
+
   async status() {
     const s = await call("/status");
-    console.log(`Mode:    ${s.away ? "away" : "at desk"}\nAuto:    ${s.autoAway ? "away when locked" : "off"}\nWaiting: ${s.pending}\nDevices: ${
+    console.log(`Mode:    ${s.away ? "away" : "at desk"}\nAuto:    ${s.autoAway ? "away when locked" : "off"}\nLid:     ${
+      !s.lid ? "sleeps when closed" : s.lidActive ? "awake when closed (active)" : s.lidReady ? "awake when closed (while away)" : "needs `off-desk lid on`"}\nWaiting: ${s.pending}\nDevices: ${
       s.devices.map((d: any) => `${d.name}${d.push ? "" : " (notifications off)"}`).join(", ") || "none"}`);
   },
 };
@@ -148,6 +180,7 @@ if (!run) {
   away       notify my phone when Claude needs me, keep the Mac awake
   back       stop notifying
   auto       on|off: turn away mode on when the Mac is locked
+  lid        on|off: keep the Mac awake with the lid closed while away
   status     show mode, waiting requests, devices
   unpair     sign out every device
   uninstall  remove the hooks and the background service

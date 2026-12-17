@@ -4,6 +4,7 @@ import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
 import { transcripts } from "./sessions";
 import { compactSession, listProjects, modes, startTask, type Mode } from "./tasks";
+import { lowBattery, lidReady, realPower, spawnWatchdog, type Power } from "./lid";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
 type HookEvent = {
@@ -60,6 +61,7 @@ export function startServer(
   readLock = isScreenLocked,
   tasks: { listProjects: typeof listProjects; startTask: typeof startTask; compact?: typeof compactSession } = { listProjects, startTask, compact: compactSession },
   sessions = transcripts(),
+  power: Power = realPower,
 ) {
   const state = loadState();
   const pending = new Map<string, Pending>();
@@ -69,6 +71,30 @@ export function startServer(
   const compacting = new Set<string>();
   let pairing: { code: string; expires: number; attempts: number } | null = null;
   let caffeinate: ReturnType<typeof Bun.spawn> | null = null;
+
+  // Lid-closed sleep prevention, on while Away and opted in with `off-desk lid on`.
+  let sleepOff = false;
+  let watchdog: ReturnType<typeof Bun.spawn> | null = null;
+  let syncing = Promise.resolve();
+  const syncSleep = () => (syncing = syncing.then(applySleep, applySleep));
+  async function applySleep() {
+    let want = state.away && state.lidAwake === true;
+    if (want) {
+      const pct = await power.battery();
+      if (pct !== null && pct < lowBattery) want = false;
+    }
+    if (want && sleepOff && !(await power.sleepDisabled())) sleepOff = false; // something put it back, e.g. an old watchdog
+    if (want === sleepOff) {
+      // A crash can leave sleep disabled behind us. Undo it, but only when we've never set it.
+      if (!want && !watchdog && (await power.sleepDisabled())) await power.disableSleep(false);
+      return;
+    }
+    if (want) watchdog ??= spawnWatchdog(process.pid);
+    if (await power.disableSleep(want)) {
+      sleepOff = want;
+      if (!want) { watchdog?.kill(); watchdog = null; }
+    } else if (want) console.error("couldn't keep the Mac awake with the lid closed. Run `off-desk lid on` again.");
+  }
 
   const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -121,6 +147,7 @@ export function startServer(
     state.awayFromLock = away && fromLock;
     saveState(state);
     syncCaffeinate();
+    void syncSleep();
     // Something may have got stuck before you remembered to flip the switch.
     if (away && !was) pending.forEach(notify);
   }
@@ -135,6 +162,12 @@ export function startServer(
     lastLocked = locked;
     if (locked && !state.away) setAway(true, true);
     else if (!locked && state.awayFromLock) setAway(false);
+  }
+
+  function setLid(on: boolean) {
+    state.lidAwake = on;
+    saveState(state);
+    return syncSleep();
   }
 
   function setAutoAway(on: boolean) {
@@ -277,6 +310,9 @@ export function startServer(
         return Response.json({
           away: state.away,
           autoAway: state.autoAway !== false,
+          lid: state.lidAwake === true,
+          lidReady: lidReady(),
+          lidActive: sleepOff,
           pending: pending.size,
           devices: state.devices.map(({ id, name, push }) => ({ id, name, push: !!push })),
         });
@@ -292,6 +328,9 @@ export function startServer(
         case "/away":
           setAway(body.away === true);
           return Response.json({ away: state.away });
+        case "/lid":
+          await setLid(body.on === true);
+          return Response.json({ lid: state.lidAwake === true, active: sleepOff });
         case "/auto":
           setAutoAway(body.on === true);
           return Response.json({ autoAway: state.autoAway });
@@ -366,6 +405,7 @@ export function startServer(
         return Response.json({
           away: state.away,
           autoAway: state.autoAway !== false,
+          lid: state.lidAwake === true,
           vapidKey: state.vapid.publicKey,
           push: !!device.push,
           pending: [...pending.values()].map(({ finish, ...p }) => p),
@@ -495,8 +535,10 @@ export function startServer(
   });
 
   syncCaffeinate();
+  void syncSleep();
   void checkLock();
   const lockTimer = setInterval(checkLock, 2000);
+  const batteryTimer = setInterval(syncSleep, 60_000);
 
   return {
     checkLock,
@@ -504,9 +546,12 @@ export function startServer(
     webPort: webServer.port!,
     stop() {
       clearInterval(lockTimer);
+      clearInterval(batteryTimer);
       clear(() => true);
       finished.forEach((f) => f.finish());
       caffeinate?.kill();
+      if (sleepOff) void power.disableSleep(false);
+      watchdog?.kill();
       hookServer.stop(true);
       webServer.stop(true);
     },

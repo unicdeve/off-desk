@@ -43,13 +43,19 @@ const waitFor = async (n: number) => {
   throw new Error(`never saw ${n} pending`);
 };
 
+const power = { off: false, battery: null as number | null, calls: [] as boolean[] };
+const fakePower = {
+  disableSleep: async (on: boolean) => { power.off = on; power.calls.push(on); return true; },
+  sleepDisabled: async () => power.off,
+  battery: async () => power.battery,
+};
 const removed: string[] = [];
 beforeAll(async () => {
   s = startServer({ hook: 0, web: 0 }, async () => locked, fakeTasks, {
     list: () => [{ id: "known", title: "Fix login", cwd: "/code/api", updatedAt: 1 }],
     messages: (id: string) => (id === "known" ? [{ role: "user" as const, text: "hi" }] : null),
     remove: (id: string) => id === "known" && (removed.push(id), true),
-  });
+  }, fakePower);
   const { code } = (await (await local("/pair", {})).json()) as any;
   const res = await web("/api/pair", { code });
   cookie = res.headers.get("set-cookie")!.split(";")[0]!;
@@ -426,6 +432,56 @@ describe("auto-away", () => {
     await screen(true);
     expect(await away()).toBe(false);
     await local("/auto", { on: true });
+  });
+});
+
+describe("lid closed", () => {
+  const lid = (on: boolean) => local("/lid", { on });
+  const away = (on: boolean) => local("/away", { away: on });
+  const settle = () => Bun.sleep(30);
+  afterAll(async () => { await lid(false); await away(false); });
+
+  test("sleep stays on until Away and opted in", async () => {
+    await away(false); await lid(false); await settle();
+    expect(power.off).toBe(false);
+    await lid(true); await settle();
+    expect(power.off).toBe(false); // opted in, but at your desk
+    await away(true); await settle();
+    expect(power.off).toBe(true);
+  });
+
+  test("back at your desk puts sleep back", async () => {
+    await away(false); await settle();
+    expect(power.off).toBe(false);
+  });
+
+  test("turning the option off while Away puts sleep back", async () => {
+    await away(true); await settle();
+    expect(power.off).toBe(true);
+    await lid(false);
+    expect(power.off).toBe(false);
+  });
+
+  test("low battery lets the Mac sleep", async () => {
+    await lid(true); await settle();
+    expect(power.off).toBe(true);
+    power.battery = 10;
+    await lid(true);
+    expect(power.off).toBe(false);
+    power.battery = null;
+  });
+
+  test("it's put back if something else cleared it", async () => {
+    await lid(true); await settle();
+    power.off = false;
+    await lid(true);
+    expect(power.off).toBe(true);
+  });
+
+  test("status reports it", async () => {
+    const st = (await (await fetch(`http://127.0.0.1:${s.hookPort}/status`)).json()) as any;
+    expect(st.lid).toBe(true);
+    expect(st.lidActive).toBe(true);
   });
 });
 
