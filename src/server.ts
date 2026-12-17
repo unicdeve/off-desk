@@ -1,0 +1,287 @@
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { basename, join } from "node:path";
+import * as webpush from "web-push";
+import { hookPort, loadState, saveState, webPort, type Device } from "./config";
+
+type HookEvent = {
+  hook_event_name: string;
+  session_id: string;
+  cwd: string;
+  tool_name?: string;
+  tool_input?: unknown;
+};
+
+type Pending = {
+  id: string;
+  session: string;
+  cwd: string;
+  tool: string;
+  input: unknown;
+  createdAt: number;
+  finish: (decision?: object) => void;
+};
+
+export function startServer(ports = { hook: hookPort, web: webPort }) {
+  const state = loadState();
+  const pending = new Map<string, Pending>();
+  let pairing: { code: string; expires: number; attempts: number } | null = null;
+  let caffeinate: ReturnType<typeof Bun.spawn> | null = null;
+
+  const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+
+  function syncCaffeinate() {
+    if (process.env.OFF_DESK_NO_CAFFEINATE) return;
+    if (state.away && !caffeinate) {
+      // -w: exits by itself if this server dies
+      caffeinate = Bun.spawn(["/usr/bin/caffeinate", "-i", "-s", "-w", String(process.pid)]);
+    } else if (!state.away && caffeinate) {
+      caffeinate.kill();
+      caffeinate = null;
+    }
+  }
+
+  function notify(p: Pending) {
+    const input = p.input as Record<string, unknown> | null;
+    const detail = String(input?.command ?? input?.file_path ?? input?.url ?? "");
+    const payload = JSON.stringify({
+      title: `${basename(p.cwd)}: ${p.tool}`,
+      body: detail.slice(0, 180) || "Claude is waiting for you",
+    });
+    for (const d of state.devices) {
+      if (!d.push) continue;
+      webpush
+        .sendNotification(d.push, payload, {
+          TTL: 3600,
+          urgency: "high",
+          timeout: 10_000,
+          vapidDetails: { subject: "https://github.com/web-push-libs/web-push", ...state.vapid },
+        })
+        .catch((e) => {
+          console.error(`push to ${d.name} failed:`, e.statusCode ?? e.message, e.body ?? "");
+          if (e.statusCode === 404 || e.statusCode === 410) {
+            delete d.push;
+            saveState(state);
+          }
+        });
+    }
+  }
+
+  function setAway(away: boolean) {
+    const was = state.away;
+    state.away = away;
+    saveState(state);
+    syncCaffeinate();
+    // Something may have got stuck before you remembered to flip the switch.
+    if (away && !was) pending.forEach(notify);
+  }
+
+  function clear(match: (p: Pending) => boolean, firstOnly = false) {
+    for (const p of pending.values()) {
+      if (!match(p)) continue;
+      p.finish();
+      if (firstOnly) return;
+    }
+  }
+
+  function handleHook(ev: HookEvent, signal: AbortSignal): Response | Promise<Response> {
+    const same = (p: Pending) => p.session === ev.session_id;
+    switch (ev.hook_event_name) {
+      case "PermissionRequest":
+        return new Promise<Response>((resolve) => {
+          const id = randomUUID();
+          const p: Pending = {
+            id,
+            session: ev.session_id,
+            cwd: ev.cwd,
+            tool: ev.tool_name ?? "unknown",
+            input: ev.tool_input ?? {},
+            createdAt: Date.now(),
+            finish(decision) {
+              if (!pending.delete(id)) return;
+              resolve(
+                decision
+                  ? Response.json({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } })
+                  : new Response(null, { status: 204 }),
+              );
+            },
+          };
+          pending.set(id, p);
+          signal.addEventListener("abort", () => p.finish());
+          if (state.away) notify(p);
+        });
+      case "PostToolUse":
+      case "PostToolUseFailure": {
+        // PermissionRequest has no tool_use_id, so match on the call itself.
+        const input = JSON.stringify(ev.tool_input ?? {});
+        clear(
+          (p) => same(p) && p.tool === ev.tool_name && (p.tool === "AskUserQuestion" || JSON.stringify(p.input) === input),
+          true,
+        );
+        break;
+      }
+      case "Stop":
+      case "UserPromptSubmit":
+      case "SessionEnd":
+        clear(same);
+        break;
+    }
+    return new Response(null, { status: 204 });
+  }
+
+  const json = async (req: Request): Promise<any> => {
+    if (!req.headers.get("content-type")?.startsWith("application/json")) return null;
+    return req.json().catch(() => null);
+  };
+
+  // Local only. Hooks and the CLI talk to this port. It is never given to Tailscale.
+  const hookServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: ports.hook,
+    idleTimeout: 0,
+    async fetch(req) {
+      const host = new URL(req.url).hostname;
+      if (host !== "127.0.0.1" && host !== "localhost") return new Response("bad host", { status: 403 });
+      const path = new URL(req.url).pathname;
+      if (path === "/status") {
+        return Response.json({
+          away: state.away,
+          pending: pending.size,
+          devices: state.devices.map(({ id, name, push }) => ({ id, name, push: !!push })),
+        });
+      }
+      if (req.method !== "POST") return new Response("not found", { status: 404 });
+      const body = await json(req);
+      if (!body) return new Response("expected json", { status: 400 });
+      switch (path) {
+        case "/hook":
+          return handleHook(body, req.signal);
+        case "/away":
+          setAway(body.away === true);
+          return Response.json({ away: state.away });
+        case "/pair":
+          pairing = { code: String(randomInt(1e8)).padStart(8, "0"), expires: Date.now() + 600_000, attempts: 0 };
+          return Response.json({ code: pairing.code });
+        case "/unpair":
+          state.devices = [];
+          pairing = null;
+          saveState(state);
+          return Response.json({ ok: true });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const webDir = join(import.meta.dir, "..", "web");
+  const assets: Record<string, string> = {
+    "/": "index.html",
+    "/app.js": "app.js",
+    "/sw.js": "sw.js",
+    "/manifest.webmanifest": "manifest.webmanifest",
+    "/icon.png": "icon.png",
+  };
+
+  function deviceFor(req: Request): Device | undefined {
+    const token = new Bun.CookieMap(req.headers.get("cookie") ?? "").get("off_desk");
+    if (!token) return;
+    const h = hash(token);
+    return state.devices.find((d) => d.tokenHash === h);
+  }
+
+  // Exposed to your tailnet through `tailscale serve`. Everything under /api needs a paired device.
+  const webServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: ports.web,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (req.method === "GET" && Object.hasOwn(assets, path)) {
+        return new Response(Bun.file(join(webDir, assets[path]!)), {
+          headers: {
+            "cache-control": "no-cache",
+            "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+          },
+        });
+      }
+      if (!path.startsWith("/api/")) return new Response("not found", { status: 404 });
+
+      if (path === "/api/pair" && req.method === "POST") {
+        const body = await json(req);
+        if (!pairing || Date.now() > pairing.expires || ++pairing.attempts > 5) {
+          pairing = null;
+          return new Response("No active code. Run `off-desk pair` on your Mac.", { status: 403 });
+        }
+        if (hash(String(body?.code ?? "")) !== hash(pairing.code)) return new Response("Wrong code.", { status: 403 });
+        pairing = null;
+        const token = randomBytes(32).toString("base64url");
+        state.devices.push({ id: randomUUID(), name: String(body.name ?? "device").slice(0, 60), tokenHash: hash(token), createdAt: Date.now() });
+        saveState(state);
+        return new Response(null, {
+          status: 204,
+          headers: { "set-cookie": `off_desk=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` },
+        });
+      }
+
+      const device = deviceFor(req);
+      if (!device) return new Response("not paired", { status: 401 });
+
+      if (path === "/api/state" && req.method === "GET") {
+        return Response.json({
+          away: state.away,
+          vapidKey: state.vapid.publicKey,
+          push: !!device.push,
+          pending: [...pending.values()].map(({ finish, ...p }) => p),
+        });
+      }
+      if (req.method !== "POST") return new Response("not found", { status: 404 });
+      const body = await json(req);
+      if (!body) return new Response("expected json", { status: 400 });
+      switch (path) {
+        case "/api/away":
+          setAway(body.away === true);
+          return Response.json({ away: state.away });
+        case "/api/decide": {
+          const p = pending.get(body.id);
+          if (!p) return new Response("This request is no longer waiting.", { status: 410 });
+          if (body.behavior === "allow") {
+            if (p.tool === "AskUserQuestion") return new Response("Questions have to be answered on the Mac for now.", { status: 400 });
+            p.finish({ behavior: "allow" });
+          } else if (body.behavior === "deny") {
+            const note = String(body.message ?? "").trim();
+            p.finish({ behavior: "deny", message: note || "The user denied this from their phone." });
+          } else if (body.behavior === "dismiss") {
+            p.finish();
+          } else return new Response("bad behavior", { status: 400 });
+          return new Response(null, { status: 204 });
+        }
+        case "/api/push": {
+          let url: URL;
+          try {
+            url = new URL(body.subscription?.endpoint);
+          } catch {
+            return new Response("bad subscription", { status: 400 });
+          }
+          const allowed = [".push.apple.com", ".googleapis.com", ".push.services.mozilla.com"];
+          if (url.protocol !== "https:" || !allowed.some((s) => url.hostname.endsWith(s))) {
+            return new Response("unknown push service", { status: 400 });
+          }
+          device.push = body.subscription;
+          saveState(state);
+          return new Response(null, { status: 204 });
+        }
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  syncCaffeinate();
+
+  return {
+    hookPort: hookServer.port!,
+    webPort: webServer.port!,
+    stop() {
+      clear(() => true);
+      caffeinate?.kill();
+      hookServer.stop(true);
+      webServer.stop(true);
+    },
+  };
+}
