@@ -8,7 +8,7 @@ process.env.OFF_DESK_HOME = dir;
 process.env.OFF_DESK_NO_CAFFEINATE = "1";
 const { startServer } = await import("../src/server");
 const { withHooks, withoutHooks } = await import("../src/install");
-const { claudeArgs, listProjects } = await import("../src/tasks");
+const { claudeArgs, listProjects, readDefaults } = await import("../src/tasks");
 
 const { contextFrom, messageFrom, transcripts } = await import("../src/sessions");
 
@@ -276,6 +276,13 @@ describe("new tasks", () => {
     expect(args[args.indexOf("--effort") + 1]).toBe("high");
     expect(args.indexOf("--effort")).toBeLessThan(args.indexOf("--"));
     expect(claudeArgs({ ...task, mode: "manual" })).not.toContain("--model");
+  });
+  test("reads the Mac's default model and effort", () => {
+    const home = join(dir, "defaults-home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ model: "claude-opus-5-5[1m]", effortLevel: "high" }));
+    expect(readDefaults(home)).toEqual({ model: "opus", effort: "high" });
+    expect(readDefaults(join(dir, "nowhere"))).toEqual({ model: "", effort: "" });
   });
   test("a worktree task uses --worktree instead of disabling isolation", () => {
     const args = claudeArgs({ ...task, mode: "manual", worktree: true });

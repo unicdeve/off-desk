@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
 import { transcripts } from "./sessions";
-import { compactSession, listProjects, stopBackground, modes, models, efforts, startTask, type Mode } from "./tasks";
+import { compactSession, listProjects, readDefaults, stopBackground, modes, models, efforts, startTask, type Mode } from "./tasks";
 import { lowBattery, lidReady, realPower, spawnWatchdog, type Power } from "./lid";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
@@ -414,6 +414,7 @@ export function startServer(
         });
       }
       if (path === "/api/projects" && req.method === "GET") return Response.json(tasks.listProjects());
+      if (path === "/api/defaults" && req.method === "GET") return Response.json(readDefaults());
       if (path === "/api/messages" && req.method === "GET") {
         const messages = sessions.messages(new URL(req.url).searchParams.get("session") ?? "");
         return messages ? Response.json(messages) : new Response("no such session", { status: 404 });

@@ -553,6 +553,11 @@ async function loadProjects() {
   syncStart();
 }
 
+// Start on whatever model and effort Claude Code is set to on the Mac.
+fetch("/api/defaults").then((r) => r.ok ? r.json() : null).then((d) => {
+  if (d) { $("model").value = d.model; $("effort").value = d.effort; }
+}).catch(() => {});
+
 $("task").onsubmit = async (e) => {
   e.preventDefault();
   if ($("start").disabled) return;

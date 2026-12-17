@@ -33,6 +33,15 @@ export function listProjects(home = homedir()): string[] {
     .map(([dir]) => dir);
 }
 
+/** The model and effort set in Claude Code on this Mac, mapped onto the options the phone offers. */
+export function readDefaults(home = homedir()): { model: string; effort: string } {
+  let s: any = {};
+  try { s = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8")); } catch {}
+  const model = models.find((m) => typeof s.model === "string" && s.model.toLowerCase().includes(m)) ?? "";
+  const effort = (efforts as readonly string[]).find((e) => e === (s.effortLevel ?? s.effort)) ?? "";
+  return { model, effort };
+}
+
 export function claudeArgs({ prompt, mode, worktree, model, effort }: Task, extra: string[] = []): string[] {
   return [
     "--bg",
