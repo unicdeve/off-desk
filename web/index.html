@@ -123,8 +123,9 @@ legend small{font-weight:400;font-size:13px;color:var(--muted)}
 .hello span{color:var(--muted);font-size:15px}
 #task{background:var(--card);border-radius:24px;padding:14px;box-shadow:var(--shadow)}
 #task textarea{background:transparent;resize:none;min-height:84px;padding:0;font-size:17px;outline:none}
-#task .opts{display:flex;align-items:center;gap:8px;margin-top:12px}
-#task select{flex:0 1 auto;width:auto;min-width:0;max-width:48%;min-height:36px;font-size:13px;font-weight:500;padding:8px 28px 8px 12px;border-radius:99px;text-overflow:ellipsis;
+#task .opts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+#task #dir{flex:1 1 100%;max-width:none}
+#task select{flex:1 1 0;width:auto;min-width:0;min-height:36px;font-size:13px;font-weight:500;padding:8px 28px 8px 12px;border-radius:99px;text-overflow:ellipsis;
   background:var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238a8a90' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") right 10px center/12px no-repeat}
 #task .wt{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--muted,inherit)}
 #task .wt input{width:auto;min-height:0;margin:0}
@@ -243,18 +244,18 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
             <option value="auto">Auto</option>
           </select>
           <select id="model" aria-label="Model">
-            <option value="">Default model</option>
+            <option value="">Model</option>
             <option value="fable">Fable</option>
             <option value="opus">Opus</option>
             <option value="sonnet">Sonnet</option>
             <option value="haiku">Haiku</option>
           </select>
           <select id="effort" aria-label="Effort">
-            <option value="">Default effort</option>
+            <option value="">Effort</option>
             <option value="low">Low</option>
             <option value="medium">Medium</option>
             <option value="high">High</option>
-            <option value="xhigh">Extra high</option>
+            <option value="xhigh">X-high</option>
             <option value="max">Max</option>
           </select>
           <button class="primary" id="start" aria-label="Start task" disabled></button>
