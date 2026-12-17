@@ -26,6 +26,7 @@ On the iPhone: scan the QR code, **Share → Add to Home Screen**, open off-desk
 | Leaving your desk | Lock your Mac (⌃⌘Q). Or `off-desk away`, or tap **At desk** in the app            |
 | Coming back       | Unlock your Mac. If you turned Away on yourself: `off-desk back`, or tap **Away** |
 | Disable auto-away | `off-desk auto off` (and `on` to re-enable)                                       |
+| Lid closed        | `off-desk lid on` once (asks for your password), then Away keeps the Mac awake with the lid shut. `off-desk lid off` undoes it |
 | What's going on   | `off-desk status`                                                                 |
 | Lost your phone   | `off-desk unpair`                                                                 |
 | Remove it all     | `off-desk uninstall`                                                              |
@@ -51,7 +52,7 @@ Requests show up in the app in both modes. **Away** adds push notifications and 
 ## Known limitations
 
 - If you approve a long-running command on the Mac, its card should clear right away. Run `off-desk install` once to pick up the fix for older installs. If it still lingers, it clears when the command finishes.
-- A closed MacBook lid will still put the Mac to sleep.
+- A closed MacBook lid puts the Mac to sleep unless you've run `off-desk lid on`. That runs `pmset -a disablesleep 1` while Away, so a closed laptop keeps running and can get hot in a bag. It switches back when you leave Away, when the service stops (a small watchdog covers crashes), and below 20% battery. It adds a sudoers rule (`/etc/sudoers.d/off-desk`) allowing only those two `pmset` commands without a password; `off-desk lid off` or `uninstall` removes it.
 - Claude Code only. Codex is planned.
 - Notifications include the start of the command, so it can show on the lock screen (see Roadmap).
 - New tasks edit the chosen folder directly unless you tick "Use a separate git worktree" (the folder must be a git repo).
@@ -66,7 +67,6 @@ Planned, not built yet. Roughly in priority order.
   - It can do anything you can do at the keyboard, so it should be off by default, switched on per session, and only work while the Mac is in Away mode.
   - A locked screen can't be clicked through, so unlocking from the phone is out of scope for now.
 - **Codex support.** Needs an abstraction over the agent for hooks and sessions.
-- **Keep the Mac awake with the lid closed.** A closed lid still sleeps the Mac today.
 - **Hide command text in notifications.** A setting so lock screens show only the tool name.
 - **More tests** for archiving and compacting, new tasks and phone replies.
 - **Document the design assets.** Explain `design/build.mjs` and how it fits the dev workflow.

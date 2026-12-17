@@ -17,6 +17,8 @@ export type State = {
   autoAway?: boolean;
   /** Away was turned on by a lock, so an unlock may turn it off again. */
   awayFromLock?: boolean;
+  /** Keep the Mac awake with the lid closed while Away. Needs `off-desk lid on`. */
+  lidAwake?: boolean;
   /** Sessions the user archived. They stay hidden while idle. */
   archived?: string[];
   vapid: { publicKey: string; privateKey: string };

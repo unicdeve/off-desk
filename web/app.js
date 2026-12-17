@@ -285,7 +285,7 @@ function render() {
   $("mode").setAttribute("aria-checked", state.away);
   $("status-title").textContent = state.away ? "Away" : "At your desk";
   $("status-detail").textContent = state.away
-    ? (state.push ? "You'll be notified" : "Your Mac will stay awake")
+    ? (state.push ? "You'll be notified" : "Your Mac will stay awake") + (state.lid ? ", even with the lid closed" : "")
     : (state.autoAway ? "Notifies when your Mac is locked" : "Notifications are paused");
   $("push-banner").hidden = state.push || !("PushManager" in window);
   $("test").hidden = !state.push;
