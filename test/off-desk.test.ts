@@ -466,6 +466,27 @@ describe("settings.json", () => {
       expect(await proc.exited).toBe(2);
       server.stop(true);
     });
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    test(`a waiting hook stops its curl when the shell gets ${signal}, so the card clears`, async () => {
+      let closed!: () => void;
+      const gone = new Promise<void>((r) => (closed = r));
+      const server = Bun.serve({
+        port: 0,
+        idleTimeout: 0,
+        fetch: (req) => new Promise<Response>(() => req.signal.addEventListener("abort", closed)),
+      });
+      try {
+        const command = withHooks({}, `http://127.0.0.1:${server.port}`).hooks.PermissionRequest[0].hooks[0].command;
+        const proc = Bun.spawn(["/bin/sh", "-c", command], { stdin: new Blob(["{}"]) });
+        await Bun.sleep(300);
+        proc.kill(signal);
+        await Promise.race([gone, Bun.sleep(4000).then(() => { throw new Error("curl outlived the shell"); })]);
+      } finally {
+        server.stop(true);
+      }
+    });
+  }
+
   test("uninstall restores the original exactly", () => {
     expect(withoutHooks(withHooks(mine, "http://x"))).toEqual(mine);
   });

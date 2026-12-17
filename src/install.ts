@@ -9,6 +9,19 @@ function command(url: string, maxTime: number) {
   return `curl -sf --max-time ${maxTime} -H 'content-type: application/json' --data-binary @- ${url}/hook || true ${marker}`;
 }
 
+// For hooks that wait on us. Claude Code stops waiting once you answer on the Mac, and kills the shell. Curl would
+// outlive it, holding the connection open and leaving the card in the app, so curl is stopped along with its shell,
+// including when the shell is killed outright and can't run a trap.
+function waitingCommand(url: string, maxTime: number) {
+  return [
+    `in=$(cat);`,
+    `printf '%s' "$in" | curl -sf --max-time ${maxTime} -H 'content-type: application/json' --data-binary @- ${url}/hook & c=$!;`,
+    `trap 'kill $c 2>/dev/null; exit 0' TERM INT HUP;`,
+    `(while kill -0 $$ 2>/dev/null && kill -0 $c 2>/dev/null; do sleep 1; done; kill $c 2>/dev/null) >/dev/null 2>&1 &`,
+    `wait $c; true ${marker}`,
+  ].join(" ");
+}
+
 // Runs in the background (asyncRewake). Exiting with code 2 wakes the session and gives Claude our output.
 // Only for interactive sessions: in `claude -p` it would keep the process alive until the timeout.
 function replyCommand(url: string, maxTime: number) {
@@ -40,7 +53,7 @@ export function withHooks(settings: any, url: string) {
     const waits = event === "PermissionRequest";
     (out.hooks[event] ??= []).push({
       matcher: "*",
-      hooks: [{ type: "command", command: command(url, waits ? 14390 : 3), timeout: waits ? 14400 : 5 }],
+      hooks: [{ type: "command", command: waits ? waitingCommand(url, 14390) : command(url, 3), timeout: waits ? 14400 : 5 }],
     });
   }
   out.hooks.Stop.push({

@@ -21,14 +21,14 @@ On the iPhone: scan the QR code, **Share → Add to Home Screen**, open off-desk
 
 ## Daily use
 
-| | |
-|---|---|
-| Leaving your desk | Lock your Mac (⌃⌘Q). Or `off-desk away`, or tap **At desk** in the app |
-| Coming back | Unlock your Mac. If you turned Away on yourself: `off-desk back`, or tap **Away** |
-| Disable auto-away | `off-desk auto off` (and `on` to re-enable) |
-| What's going on | `off-desk status` |
-| Lost your phone | `off-desk unpair` |
-| Remove it all | `off-desk uninstall` |
+|                   |                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------- |
+| Leaving your desk | Lock your Mac (⌃⌘Q). Or `off-desk away`, or tap **At desk** in the app            |
+| Coming back       | Unlock your Mac. If you turned Away on yourself: `off-desk back`, or tap **Away** |
+| Disable auto-away | `off-desk auto off` (and `on` to re-enable)                                       |
+| What's going on   | `off-desk status`                                                                 |
+| Lost your phone   | `off-desk unpair`                                                                 |
+| Remove it all     | `off-desk uninstall`                                                              |
 
 Requests show up in the app in both modes. **Away** adds push notifications and stops the Mac from idle-sleeping.
 
@@ -50,9 +50,28 @@ Requests show up in the app in both modes. **Away** adds push notifications and 
 
 ## Known limitations
 
-- If you approve a long-running command on the Mac, its card stays until the command finishes.
+- If you approve a long-running command on the Mac, its card should clear right away. Run `off-desk install` once to pick up the fix for older installs. If it still lingers, it clears when the command finishes.
 - A closed MacBook lid will still put the Mac to sleep.
 - Claude Code only. Codex is planned.
+- Notifications include the start of the command, so it can show on the lock screen (see Roadmap).
+- New tasks edit the chosen folder directly, with no worktree (see Roadmap).
+
+## Roadmap
+
+Planned, not built yet. Roughly in priority order.
+
+- **Screen control from the app.** See your Mac's screen live on your phone and drive it: tap to click, type, scroll. The point is to deal with whatever Claude is stuck on that isn't a hook (a system dialog, a browser, an app), without going back to your desk. Open questions and constraints:
+  - macOS needs Screen Recording and Accessibility permission granted to the service before it can capture the screen or send clicks.
+  - The stream and the input channel go over the same tailnet-only HTTPS as the rest of the app, behind the paired-device check. Never on port 4780 and never through Funnel.
+  - It can do anything you can do at the keyboard, so it should be off by default, switched on per session, and only work while the Mac is in Away mode.
+  - A locked screen can't be clicked through, so unlocking from the phone is out of scope for now.
+- **Codex support.** Needs an abstraction over the agent for hooks and sessions.
+- **Keep the Mac awake with the lid closed.** A closed lid still sleeps the Mac today.
+- **Hide command text in notifications.** A setting so lock screens show only the tool name.
+- **Optional worktree per new task**, so a phone-started task doesn't edit your working folder.
+- **More tests** for archiving and compacting, new tasks and phone replies.
+- **Document the design assets.** Explain `design/build.mjs` and how it fits the dev workflow.
+- **Real-device pass** on the redesigned UI: iOS Home Screen push, dark theme and small-screen layout.
 
 ## Development
 
