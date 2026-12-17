@@ -560,7 +560,7 @@ $("task").onsubmit = async (e) => {
   $("start").dataset.busy = "1";
   const dir = $("dir").value;
   try {
-    const res = await post("/api/tasks", { dir, prompt: $("prompt").value, mode: $("permission").value, worktree: $("worktree").checked });
+    const res = await post("/api/tasks", { dir, prompt: $("prompt").value, mode: $("permission").value, worktree: $("worktree").checked, model: $("model").value, effort: $("effort").value });
     if (!res.ok) throw new Error(await res.text());
     const { id } = await res.json();
     localStorage.setItem("dir", dir);

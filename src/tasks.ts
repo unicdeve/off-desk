@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 export const modes = ["manual", "acceptEdits", "auto"] as const;
 export type Mode = (typeof modes)[number];
-export type Task = { dir: string; prompt: string; mode: Mode; worktree?: boolean };
+export const models = ["fable", "opus", "sonnet", "haiku"] as const;
+export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Task = { dir: string; prompt: string; mode: Mode; worktree?: boolean; model?: string; effort?: string };
 
 export function listProjects(home = homedir()): string[] {
   let projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
@@ -31,12 +33,14 @@ export function listProjects(home = homedir()): string[] {
     .map(([dir]) => dir);
 }
 
-export function claudeArgs({ prompt, mode, worktree }: Task, extra: string[] = []): string[] {
+export function claudeArgs({ prompt, mode, worktree, model, effort }: Task, extra: string[] = []): string[] {
   return [
     "--bg",
     // Unless asked for a worktree, edit the folder itself. A background session would otherwise get its own worktree.
     ...(worktree ? ["--worktree"] : ["--settings", JSON.stringify({ worktree: { bgIsolation: "none" } })]),
     "--permission-mode", mode,
+    ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
     ...extra,
     // Everything after this is the prompt, even if it looks like a flag.
     "--", prompt,

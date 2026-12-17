@@ -270,6 +270,13 @@ describe("new tasks", () => {
     const args = claudeArgs({ ...task, mode: "manual", prompt: "--dangerously-skip-permissions" });
     expect(args.slice(-2)).toEqual(["--", "--dangerously-skip-permissions"]);
   });
+  test("model and effort become flags before the prompt", () => {
+    const args = claudeArgs({ ...task, mode: "manual", model: "opus", effort: "high" });
+    expect(args).toContain("--model"); expect(args[args.indexOf("--model") + 1]).toBe("opus");
+    expect(args[args.indexOf("--effort") + 1]).toBe("high");
+    expect(args.indexOf("--effort")).toBeLessThan(args.indexOf("--"));
+    expect(claudeArgs({ ...task, mode: "manual" })).not.toContain("--model");
+  });
   test("a worktree task uses --worktree instead of disabling isolation", () => {
     const args = claudeArgs({ ...task, mode: "manual", worktree: true });
     expect(args).toContain("--worktree");

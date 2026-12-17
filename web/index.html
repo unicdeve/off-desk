@@ -242,6 +242,21 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
             <option value="acceptEdits">Accept edits</option>
             <option value="auto">Auto</option>
           </select>
+          <select id="model" aria-label="Model">
+            <option value="">Default model</option>
+            <option value="fable">Fable</option>
+            <option value="opus">Opus</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="haiku">Haiku</option>
+          </select>
+          <select id="effort" aria-label="Effort">
+            <option value="">Default effort</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra high</option>
+            <option value="max">Max</option>
+          </select>
           <button class="primary" id="start" aria-label="Start task" disabled></button>
         </div>
         <label class="wt"><input type="checkbox" id="worktree"> Use a separate git worktree</label>

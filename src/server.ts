@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
 import { transcripts } from "./sessions";
-import { compactSession, listProjects, stopBackground, modes, startTask, type Mode } from "./tasks";
+import { compactSession, listProjects, stopBackground, modes, models, efforts, startTask, type Mode } from "./tasks";
 import { lowBattery, lidReady, realPower, spawnWatchdog, type Power } from "./lid";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
@@ -426,9 +426,12 @@ export function startServer(
           const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
           if (!prompt) return new Response("Describe the task first.", { status: 400 });
           if (!modes.includes(body.mode)) return new Response("Unknown permission mode.", { status: 400 });
+          const model = body.model || undefined, effort = body.effort || undefined;
+          if (model !== undefined && !(models as readonly string[]).includes(model)) return new Response("Unknown model.", { status: 400 });
+          if (effort !== undefined && !(efforts as readonly string[]).includes(effort)) return new Response("Unknown effort level.", { status: 400 });
           if (!tasks.listProjects().includes(body.dir)) return new Response("That folder isn't one you've trusted in Claude Code.", { status: 400 });
           try {
-            const id = await tasks.startTask({ dir: body.dir, prompt, mode: body.mode as Mode, worktree: body.worktree === true });
+            const id = await tasks.startTask({ dir: body.dir, prompt, mode: body.mode as Mode, worktree: body.worktree === true, model, effort });
             return Response.json({ id });
           } catch (e: any) {
             console.error("could not start task:", e.message);
