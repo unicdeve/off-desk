@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
+import { transcripts } from "./sessions";
 import { listProjects, modes, startTask, type Mode } from "./tasks";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
@@ -58,10 +59,13 @@ export function startServer(
   ports = { hook: hookPort, web: webPort },
   readLock = isScreenLocked,
   tasks = { listProjects, startTask },
+  sessions = transcripts(),
 ) {
   const state = loadState();
   const pending = new Map<string, Pending>();
   const finished = new Map<string, Finished>();
+  // Sessions where Claude is in the middle of a turn, going by the hooks we've seen.
+  const working = new Map<string, number>();
   let pairing: { code: string; expires: number; attempts: number } | null = null;
   let caffeinate: ReturnType<typeof Bun.spawn> | null = null;
 
@@ -154,6 +158,7 @@ export function startServer(
   // Held open until you reply from your phone, or the session moves on without you.
   // A reply is returned as plain text, which the hook hands to Claude Code to wake the session.
   function waitForReply(ev: HookEvent, signal: AbortSignal) {
+    working.delete(ev.session_id);
     clearFinished(ev.session_id);
     return new Promise<Response>((resolve) => {
       const id = randomUUID();
@@ -210,6 +215,7 @@ export function startServer(
       case "PostToolUse":
       case "PostToolUseFailure": {
         clearFinished(ev.session_id);
+        working.set(ev.session_id, Date.now());
         // PermissionRequest has no tool_use_id, so match on the call itself.
         const input = JSON.stringify(ev.tool_input ?? {});
         clear(
@@ -220,14 +226,34 @@ export function startServer(
       }
       case "Stop":
         clear(same);
+        working.delete(ev.session_id);
         break;
       case "UserPromptSubmit":
+        clear(same);
+        clearFinished(ev.session_id);
+        working.set(ev.session_id, Date.now());
+        break;
       case "SessionEnd":
         clear(same);
         clearFinished(ev.session_id);
+        working.delete(ev.session_id);
         break;
     }
     return new Response(null, { status: 204 });
+  }
+
+  function sessionList() {
+    const needs = new Set([...pending.values()].map((p) => p.session));
+    const done = new Set([...finished.values()].map((f) => f.session));
+    const status = (id: string) =>
+      needs.has(id) ? "needs" : done.has(id) ? "finished" : Date.now() - (working.get(id) ?? 0) < 30 * 60_000 ? "working" : "idle";
+    const list = sessions.list().map((s) => ({ ...s, status: status(s.id) }));
+    // Something can be waiting on you before its transcript is readable. It still needs a place in the list.
+    for (const x of [...pending.values(), ...finished.values()]) {
+      if (list.some((s) => s.id === x.session)) continue;
+      list.unshift({ id: x.session, title: basename(x.cwd), cwd: x.cwd, updatedAt: x.createdAt, status: status(x.session) });
+    }
+    return list;
   }
 
   const json = async (req: Request): Promise<any> => {
@@ -340,9 +366,14 @@ export function startServer(
           push: !!device.push,
           pending: [...pending.values()].map(({ finish, ...p }) => p),
           finished: [...finished.values()].map(({ finish, ...f }) => f),
+          sessions: sessionList(),
         });
       }
       if (path === "/api/projects" && req.method === "GET") return Response.json(tasks.listProjects());
+      if (path === "/api/messages" && req.method === "GET") {
+        const messages = sessions.messages(new URL(req.url).searchParams.get("session") ?? "");
+        return messages ? Response.json(messages) : new Response("no such session", { status: 404 });
+      }
       if (req.method !== "POST") return new Response("not found", { status: 404 });
       const body = await json(req);
       if (!body) return new Response("expected json", { status: 400 });

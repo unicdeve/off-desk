@@ -10,6 +10,8 @@ const { startServer } = await import("../src/server");
 const { withHooks, withoutHooks } = await import("../src/install");
 const { claudeArgs, listProjects } = await import("../src/tasks");
 
+const { messageFrom, transcripts } = await import("../src/sessions");
+
 const started: object[] = [];
 let startError: string | null = null;
 const fakeTasks = {
@@ -40,7 +42,10 @@ const waitFor = async (n: number) => {
 };
 
 beforeAll(async () => {
-  s = startServer({ hook: 0, web: 0 }, async () => locked, fakeTasks);
+  s = startServer({ hook: 0, web: 0 }, async () => locked, fakeTasks, {
+    list: () => [{ id: "known", title: "Fix login", cwd: "/code/api", updatedAt: 1 }],
+    messages: (id: string) => (id === "known" ? [{ role: "user" as const, text: "hi" }] : null),
+  });
   const { code } = (await (await local("/pair", {})).json()) as any;
   const res = await web("/api/pair", { code });
   cookie = res.headers.get("set-cookie")!.split(";")[0]!;
@@ -264,6 +269,75 @@ describe("new tasks", () => {
       [home]: { hasTrustDialogAccepted: true },
     }}));
     expect(listProjects(home)).toEqual([trusted]);
+  });
+});
+
+describe("sessions", () => {
+  const status = async (id = "known") => ((await (await web("/api/state")).json()) as any).sessions.find((s: any) => s.id === id)?.status;
+  const event = (hook_event_name: string) => local("/hook", { hook_event_name, session_id: "known" });
+
+  test("status follows the hooks", async () => {
+    expect(await status()).toBe("idle");
+    await event("UserPromptSubmit");
+    expect(await status()).toBe("working");
+    const hook = ask("Bash", {}, "known");
+    await waitFor(1);
+    expect(await status()).toBe("needs");
+    await event("Stop");
+    await hook;
+    expect(await status()).toBe("idle");
+    const reply = local("/finished", { hook_event_name: "Stop", session_id: "known", cwd: "/code/api" });
+    for (let i = 0; i < 100 && (await status()) !== "finished"; i++) await Bun.sleep(20);
+    expect(await status()).toBe("finished");
+    await event("SessionEnd");
+    await reply;
+    expect(await status()).toBe("idle");
+  });
+  test("a waiting session without a transcript is still listed", async () => {
+    const hook = ask("Bash", {}, "brand-new");
+    await waitFor(1);
+    expect(await status("brand-new")).toBe("needs");
+    await local("/hook", { hook_event_name: "Stop", session_id: "brand-new" });
+    await hook;
+  });
+  test("messages need a paired device and a known session", async () => {
+    expect((await web("/api/messages?session=known", undefined, "")).status).toBe(401);
+    expect((await web("/api/messages?session=../../etc/passwd")).status).toBe(404);
+    expect(await (await web("/api/messages?session=known")).json()).toEqual([{ role: "user", text: "hi" }]);
+  });
+});
+
+describe("transcripts", () => {
+  const user = (content: unknown, extra: object = {}) => ({ type: "user", message: { content }, ...extra });
+  test("strips editor context from prompts", () => {
+    expect(messageFrom(user("<ide_opened_file>opened x</ide_opened_file>fix the bug"))).toEqual({ role: "user", text: "fix the bug" });
+  });
+  test("shows replies sent from the phone as your messages", () => {
+    const content = '<task-notification>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command "Stop": The user sent this from their phone using off-desk. Treat it as their next message:\n\ncommit it\n</system-reminder>';
+    expect(messageFrom(user(content, { origin: { kind: "task-notification" } }))).toEqual({ role: "user", text: "commit it" });
+  });
+  test("hides tool results, other system messages and subagents", () => {
+    expect(messageFrom(user([{ type: "tool_result", content: "secret output" }]))).toBeNull();
+    expect(messageFrom(user("background job done", { origin: { kind: "task-notification" } }))).toBeNull();
+    expect(messageFrom({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "sub" }] } })).toBeNull();
+    expect(messageFrom({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] } })).toBeNull();
+  });
+  test("lists interactive sessions with their title, and skips scripted ones", () => {
+    const root = join(dir, "projects");
+    mkdirSync(join(root, "-code-api"), { recursive: true });
+    const write = (id: string, entrypoint: string) => writeFileSync(join(root, "-code-api", `${id}.jsonl`), [
+      user("add dark mode", { entrypoint, cwd: "/code/api" }),
+      { type: "assistant", message: { content: [{ type: "text", text: "On it." }] } },
+      { type: "assistant", message: { content: [{ type: "text", text: "Done." }] } },
+      { type: "ai-title", aiTitle: "Add dark mode" },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+    const a = "11111111-1111-1111-1111-111111111111";
+    write(a, "claude-vscode");
+    write("22222222-2222-2222-2222-222222222222", "sdk-cli");
+    const t = transcripts(root);
+    expect(t.list().map((s) => [s.id, s.title, s.cwd])).toEqual([[a, "Add dark mode", "/code/api"]]);
+    expect(t.messages(a)).toEqual([{ role: "user", text: "add dark mode" }, { role: "assistant", text: "On it.\n\nDone." }]);
+    expect(t.messages("22222222-2222-2222-2222-222222222222")).toBeNull();
   });
 });
 

@@ -14,7 +14,8 @@ function el(tag, props = {}, ...children) {
 const icons = {
   close: "M6 6l12 12M18 6L6 18",
   send: "M12 19V5M6 11l6-6 6 6",
-  settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5",
+  menu: "M4 7h16M4 12h16M4 17h10",
+  compose: "M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
@@ -208,61 +209,146 @@ function requestCard(p) {
   return node;
 }
 
-function finishedCard(f) {
-  let node;
-  const reply = async (body, success) => {
-    lock(node, true);
-    if (!(await send("/api/reply", { id: f.id, ...body }, success))) lock(node, false);
-  };
-  node = shell("finished", "Finished", f, () => reply({ dismiss: true }));
-  const input = el("textarea", { rows: 1, placeholder: "Reply to Claude...", ariaLabel: "Reply to Claude" });
-  const button = el("button", { type: "button", className: "primary", ariaLabel: "Send", disabled: true }, icon("send"));
-  input.oninput = () => { button.disabled = !input.value.trim(); };
-  button.onclick = () => reply({ message: input.value }, "Sent to Claude");
-  const body = markdown(f.message || "Claude is ready for your next message.");
-  body.style.marginTop = "10px";
-  node.append(body, el("div", { className: "reply" }, input, button));
-  return node;
+const route = () => decodeURIComponent(location.hash.match(/^#s\/(.+)$/)?.[1] ?? "") || null;
+const drafts = new Map();
+let messages = { id: null, list: null, key: "" };
+let shown = null; // the session currently on screen
+let startedId = null; // short id of a task we just started, until its session shows up
+
+const drawer = (open) => document.body.classList.toggle("drawer", open);
+function go(id) {
+  drawer(false);
+  const hash = id ? "#s/" + encodeURIComponent(id) : "";
+  if (location.hash === hash) return render();
+  location.hash = hash;
+}
+
+const sections = [["needs", "Needs you"], ["finished", "Finished"], ["working", "Working"], ["idle", "Recent"]];
+const labels = { needs: "Waiting for you", finished: "Ready for a reply", working: "Working" };
+
+function item(s, active) {
+  const sub = [baseName(s.cwd), labels[s.status] ?? ago(s.updatedAt)].join(" · ");
+  const b = el("button", { type: "button", className: "item" + (active ? " active" : ""), onclick: () => go(s.id) },
+    el("span", { className: "dot" }), el("span", { className: "text" }, el("b", { textContent: s.title }), el("small", { textContent: sub })));
+  b.dataset.status = s.status;
+  return b;
+}
+
+// Only touch the DOM when the content changed, so a tap isn't lost to a re-render.
+function fill(node, key, build) {
+  if (node.dataset.key === key) return;
+  node.dataset.key = key;
+  node.replaceChildren(...build());
+}
+
+async function loadMessages(id) {
+  try {
+    const res = await fetch("/api/messages?session=" + encodeURIComponent(id));
+    const list = res.ok ? await res.json() : res.status === 404 ? [] : null;
+    if (list && route() === id) messages = { id, list, key: JSON.stringify(list) };
+  } catch {}
+  render();
 }
 
 function render() {
   if (!loaded) return;
   $("pair").hidden = !!state;
   $("app").hidden = !state;
-  if (!state) return;
+  if (!state) return drawer(false);
+
+  const sessions = state.sessions ?? [];
+  if (startedId) {
+    const s = sessions.find((s) => s.id.startsWith(startedId));
+    if (s) { startedId = null; if (!route()) return go(s.id); }
+  }
+  const id = route();
+  const session = sessions.find((s) => s.id === id);
 
   $("mode").setAttribute("aria-checked", state.away);
   $("status-title").textContent = state.away ? "Away" : "At your desk";
   $("status-detail").textContent = state.away
-    ? (state.push ? "You'll be notified when Claude needs you" : "Your Mac will stay awake")
-    : (state.autoAway ? "Notifications start when you lock your Mac" : "Notifications are paused");
+    ? (state.push ? "You'll be notified" : "Your Mac will stay awake")
+    : (state.autoAway ? "Notifies when your Mac is locked" : "Notifications are paused");
   $("push-banner").hidden = state.push || !("PushManager" in window);
-  $("test").disabled = !state.push;
-  $("settings-hint").textContent = state.push ? "" : "Turn on notifications for this device first.";
+  $("test").hidden = !state.push;
   $("offline").hidden = !offline;
 
-  const pending = state.pending, finished = state.finished ?? [];
-  $("needs").hidden = !pending.length;
-  $("done").hidden = !finished.length;
-  $("empty").hidden = pending.length + finished.length > 0;
+  const elsewhere = new Set(state.pending.filter((p) => p.session !== id).map((p) => p.session)).size;
+  $("badge").hidden = !elsewhere;
+  $("badge").textContent = elsewhere;
 
-  // Keyed update, so half-typed replies and selections survive polling.
-  const ids = new Set([...pending, ...finished].map((x) => x.id));
-  for (const [id, node] of cards) if (!ids.has(id)) { node.remove(); cards.delete(id); }
-  for (const p of pending) if (!cards.has(p.id)) {
-    const node = requestCard(p);
-    cards.set(p.id, node);
-    $("list").append(node);
+  const listKey = JSON.stringify([id, sessions.map((s) => [s.id, s.title, s.status, ago(s.updatedAt)])]);
+  fill($("sessions"), listKey, () => sections.flatMap(([status, label]) => {
+    const group = sessions.filter((s) => s.status === status);
+    return group.length ? [el("h2", { textContent: label }), ...group.map((s) => item(s, s.id === id))] : [];
+  }));
+
+  $("home").hidden = !!id;
+  $("session").hidden = $("composer").hidden = !id;
+  $("title").querySelector("b").textContent = id ? (session?.title ?? "Session") : "off-desk";
+  $("title").querySelector("small").textContent = id ? baseName(session?.cwd) : (state.away ? "Away" : "At your desk");
+
+  if (shown !== id) {
+    if (shown) drafts.set(shown, $("input").value);
+    shown = id;
+    $("input").value = drafts.get(id) ?? "";
+    messages = { id, list: null, key: "" };
+    $("messages").dataset.key = "";
+    if (id) loadMessages(id);
   }
-  for (const f of finished) if (!cards.has(f.id)) {
-    const node = finishedCard(f);
-    cards.set(f.id, node);
-    $("finished").prepend(node);
+
+  if (!id) {
+    const waiting = sessions.filter((s) => s.status === "needs" || s.status === "finished");
+    fill($("waiting"), listKey, () => waiting.length ? [el("h2", { textContent: "Waiting for you" }), ...waiting.map((s) => item(s))] : []);
+  }
+
+  // Keyed, so half-typed reasons and selected answers survive polling and switching sessions.
+  const ids = new Set(state.pending.map((p) => p.id));
+  for (const [key, node] of cards) if (!ids.has(key)) { node.remove(); cards.delete(key); }
+  let added = false;
+  for (const p of state.pending) {
+    if (!cards.has(p.id)) {
+      const node = requestCard(p);
+      cards.set(p.id, node);
+      $("list").append(node);
+      added = p.session === id;
+    }
+    cards.get(p.id).hidden = p.session !== id;
   }
   for (const meta of document.querySelectorAll(".meta")) {
     const text = `${meta.dataset.project} · ${ago(Number(meta.dataset.at))}`;
     if (meta.textContent !== text) meta.textContent = text;
   }
+
+  if (!id) return;
+  const fin = (state.finished ?? []).find((f) => f.session === id);
+  const scroller = $("scroll");
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  const list = [...(messages.list ?? [])];
+  // The transcript can lag a moment behind the hook that told us Claude finished.
+  if (fin?.message && messages.list && !list.findLast((m) => m.role === "assistant")?.text.includes(fin.message.trim())) list.push({ role: "assistant", text: fin.message });
+  const key = id + messages.key + (fin?.id ?? "") + (messages.list === null);
+  const first = !$("messages").dataset.key;
+  const changed = $("messages").dataset.key !== key;
+  fill($("messages"), key, () => {
+    if (messages.list === null) return [el("p", { className: "note", textContent: "Loading..." })];
+    if (!list.length) return [el("p", { className: "note", textContent: "No messages yet." })];
+    return list.map((m) => {
+      if (m.role === "user") return el("div", { className: "msg user", textContent: m.text });
+      const node = markdown(m.text);
+      node.classList.add("msg", "assistant");
+      return node;
+    });
+  });
+  if ((changed && (atBottom || first)) || added) scroller.scrollTop = scroller.scrollHeight;
+
+  const needs = state.pending.some((p) => p.session === id);
+  $("reply").hidden = $("done").hidden = !fin;
+  $("hint").hidden = !!fin;
+  $("hint").textContent = needs ? "Claude is waiting for your answer above."
+    : session?.status === "working" ? "Claude is working. You can reply when it finishes."
+    : "This session isn't waiting for a reply. Continue it on your Mac, or start a new task.";
+  $("send").disabled = !$("input").value.trim() || $("send").dataset.busy === "1";
 }
 
 async function refresh() {
@@ -273,29 +359,48 @@ async function refresh() {
     else throw new Error();
     offline = false;
     loaded = true;
+    if (state && route()) loadMessages(route());
   } catch {
     offline = true;
-    if (!loaded) { loaded = true; state = { away: false, push: true, autoAway: true, pending: [], finished: [] }; }
+    if (!loaded) { loaded = true; state = { away: false, push: true, autoAway: true, pending: [], finished: [], sessions: [] }; }
   }
   render();
 }
 
-$("open-settings").append(icon("settings"));
-$("open-settings").onclick = () => $("settings").showModal();
-for (const b of document.querySelectorAll("[data-close]")) {
-  b.append(icon("close"));
-  b.onclick = () => b.closest("dialog").close();
-}
-for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => {
-  // A tap on the backdrop lands on the dialog itself, outside its box.
-  const r = d.getBoundingClientRect();
-  if (e.target === d && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) d.close();
-});
+$("menu").prepend(icon("menu"));
+$("compose").append(icon("compose"));
+$("close").append(icon("close"));
+$("new").prepend(icon("compose"));
+$("send").append(icon("send"));
 
-$("pair").onsubmit = (e) => {
+$("menu").onclick = () => drawer(true);
+$("close").onclick = $("scrim").onclick = () => drawer(false);
+$("new").onclick = $("compose").onclick = () => go(null);
+addEventListener("hashchange", () => { render(); if (!route()) loadProjects(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") drawer(false); });
+
+$("input").oninput = () => { $("send").disabled = !$("input").value.trim(); };
+async function reply(body, success) {
+  const id = route();
+  const fin = state.finished.find((f) => f.session === id);
+  if (!fin) return;
+  $("send").dataset.busy = "1";
+  $("send").disabled = $("done").disabled = true;
+  if (await send("/api/reply", { id: fin.id, ...body }, success) && body.message) {
+    drafts.delete(id);
+    if (route() === id) $("input").value = "";
+  }
+  $("send").dataset.busy = "";
+  $("done").disabled = false;
+  render();
+}
+$("send").onclick = () => reply({ message: $("input").value }, "Sent to Claude");
+$("done").onclick = () => reply({ dismiss: true });
+
+$("pair").onsubmit = async (e) => {
   e.preventDefault();
   const name = /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : "Browser";
-  send("/api/pair", { code: $("code").value.replace(/\D/g, ""), name });
+  if (await send("/api/pair", { code: $("code").value.replace(/\D/g, ""), name })) loadProjects();
 };
 
 $("mode").onclick = async () => {
@@ -319,18 +424,17 @@ $("push").onclick = async () => {
 $("test").onclick = async () => {
   $("test").disabled = true;
   await send("/api/test-push", {}, "Sent. It should arrive in a few seconds.");
-  render();
+  $("test").disabled = false;
 };
 
 const syncStart = () => { $("start").disabled = !$("prompt").value.trim() || !$("dir").value; };
 $("prompt").oninput = syncStart;
 
-$("new").onclick = async () => {
+async function loadProjects() {
   try {
     const res = await fetch("/api/projects");
-    if (!res.ok) throw new Error();
+    if (!res.ok) return;
     const dirs = await res.json();
-    if (!dirs.length) return toast("No trusted projects found. Open a project in Claude Code on your Mac first.", { error: true });
     const names = dirs.map(baseName);
     const current = $("dir").value || localStorage.getItem("dir");
     $("dir").replaceChildren(...dirs.map((dir, i) => el("option", {
@@ -339,12 +443,9 @@ $("new").onclick = async () => {
       textContent: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : dir.split("/").slice(-2).join("/"),
     })));
     if (dirs.includes(current)) $("dir").value = current;
-  } catch {
-    return toast("Can't reach your Mac.", { error: true });
-  }
+  } catch {}
   syncStart();
-  $("task-sheet").showModal();
-};
+}
 
 $("task").onsubmit = async (e) => {
   e.preventDefault();
@@ -358,7 +459,7 @@ $("task").onsubmit = async (e) => {
     const { id } = await res.json();
     localStorage.setItem("dir", dir);
     $("prompt").value = "";
-    $("task-sheet").close();
+    startedId = id;
     toast(`Started in ${baseName(dir)}. On your Mac: claude attach ${id}`, { duration: 7000 });
   } catch (err) {
     // A network failure doesn't tell us whether the task started, so don't invite a blind retry.
@@ -369,6 +470,6 @@ $("task").onsubmit = async (e) => {
 };
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
-refresh();
+refresh().then(() => { if (state) loadProjects(); });
 setInterval(() => { if (!document.hidden) refresh(); }, 2000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

@@ -21,11 +21,15 @@
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none !important}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif;
-  padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 104px)}
-main{max-width:560px;margin:auto}
-header{display:flex;align-items:center;justify-content:space-between;min-height:48px;margin-bottom:8px}
-h1{font-size:28px;margin:0;letter-spacing:-.4px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif}
+#app{display:flex;flex-direction:column;height:100dvh;max-width:640px;margin:auto}
+header{display:flex;align-items:center;gap:4px;padding:calc(env(safe-area-inset-top) + 6px) 8px 6px}
+#title{flex:1;min-width:0;text-align:center}
+#title b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#title small{display:block;font-size:12px;color:var(--muted)}
+header .icon{position:relative;color:var(--text)}
+#badge{position:absolute;top:6px;right:4px;min-width:19px;height:19px;padding:0 5px;border-radius:19px;background:var(--red);color:#fff;font-size:11px;line-height:19px;font-weight:700}
+#scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px 16px 20px}
 h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:26px 4px 10px}
 button,input,textarea,select{font:inherit;color:inherit;border-radius:12px;border:0}
 button{min-height:48px;padding:0 18px;font-weight:600;background:var(--fill);cursor:pointer;touch-action:manipulation;
@@ -40,7 +44,7 @@ textarea{resize:vertical}
 .icon{width:44px;min-height:44px;padding:0;display:grid;place-items:center;border-radius:50%;background:transparent;color:var(--muted)}
 .icon svg{width:22px;height:22px}
 
-#status{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:18px;padding:12px 14px}
+#status{display:flex;align-items:center;gap:12px;padding:10px 6px}
 #status .text{flex:1;min-width:0}
 #status b{display:block}
 #status small{display:block;color:var(--muted);font-size:13px;margin-top:1px}
@@ -96,28 +100,60 @@ legend small{font-weight:400;font-size:13px;color:var(--muted)}
 .option small{color:var(--muted);font-weight:400;font-size:13px}
 .option code{font:12px/1.4 ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
 
-#empty{text-align:center;color:var(--muted);margin:80px 24px}
-#empty b{display:block;color:var(--text);font-size:18px;margin-bottom:6px}
+.hello{text-align:center;margin:12vh 16px 28px}
+.hello b{display:block;font-size:24px;margin-bottom:6px;letter-spacing:-.3px}
+.hello span{color:var(--muted)}
+#task{background:var(--card);border-radius:22px;padding:8px}
+#task textarea{background:transparent;resize:none;min-height:96px;outline:none}
+#task .opts{display:flex;gap:8px}
+#task select{min-height:44px;font-size:14px;padding:8px 12px;min-width:0;text-overflow:ellipsis}
+#task .primary{width:100%;margin-top:8px;border-radius:16px}
+#waiting{margin-top:8px}
 
-#bar{position:fixed;left:0;right:0;bottom:0;padding:28px 16px calc(env(safe-area-inset-bottom) + 14px);
-  background:linear-gradient(transparent,var(--bg) 45%);pointer-events:none}
-#new{display:block;width:100%;max-width:560px;min-height:52px;margin:auto;border-radius:16px;pointer-events:auto}
+.item{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 10px;margin-bottom:2px;text-align:left;font-weight:400;background:transparent;border-radius:14px}
+.item.active{background:var(--fill)}
+#waiting .item{background:var(--card);margin-bottom:8px}
+.item .dot{flex:none;width:9px;height:9px;border-radius:50%}
+.item[data-status=needs] .dot{background:#f0a020}
+.item[data-status=finished] .dot{background:#30b455}
+.item[data-status=working] .dot{background:var(--blue);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.item .text{min-width:0}
+.item b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item small{display:block;color:var(--muted);font-size:12px}
 
-dialog{color:var(--text);background:var(--card);border:0;padding:8px 16px calc(env(safe-area-inset-bottom) + 16px);
-  width:100%;max-width:560px;max-height:92dvh;margin:auto auto 0;border-radius:24px 24px 0 0}
-dialog[open]{animation:up .25s ease-out}
-@keyframes up{from{transform:translateY(40px);opacity:0}}
-dialog::backdrop{background:rgb(0 0 0/.5)}
-.sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-.sheet-head b{font-size:19px}
-.sheet-head .icon{margin-right:-10px}
-dialog label{display:block;color:var(--muted);font-size:13px;margin:16px 4px 6px}
-dialog label:first-of-type{margin-top:4px}
-dialog .wide{width:100%;margin-top:20px}
+#messages{display:flex;flex-direction:column;gap:16px;margin-bottom:16px}
+.msg.user{align-self:flex-end;max-width:88%;background:var(--card);border-radius:20px 20px 6px 20px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.45}
+.msg.assistant{max-height:none;overflow:visible}
+.msg.assistant pre{max-height:none}
+.note{text-align:center;color:var(--muted);font-size:14px;margin:32px 16px}
+#composer{padding:8px 12px calc(env(safe-area-inset-bottom) + 10px);border-top:1px solid var(--line)}
+#composer .reply{margin:0}
+#composer .hint{margin:8px 4px;text-align:center}
+#composer .quiet{display:block;margin:2px auto -6px;min-height:36px;background:transparent;color:var(--muted);font-weight:400;font-size:13px}
+
+#scrim{position:fixed;inset:0;background:rgb(0 0 0/.5);opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s;z-index:10}
+#drawer{position:fixed;top:0;bottom:0;left:0;width:min(84vw,320px);z-index:11;background:var(--card);display:flex;flex-direction:column;
+  padding:calc(env(safe-area-inset-top) + 10px) 10px calc(env(safe-area-inset-bottom) + 10px);
+  transform:translateX(-102%);visibility:hidden;transition:transform .25s ease,visibility .25s}
+body.drawer #scrim{opacity:1;visibility:visible}
+body.drawer #drawer{transform:none;visibility:visible}
+#drawer .brand{display:flex;align-items:center;justify-content:space-between;padding:0 6px 10px}
+#drawer .brand b{font-size:22px;letter-spacing:-.3px}
+#drawer .brand .icon{margin-right:-6px}
+#new{display:flex;align-items:center;gap:10px;justify-content:center}
+#new svg{width:20px;height:20px}
+#sessions{flex:1;overflow-y:auto;overscroll-behavior:contain;margin-top:4px}
+#sessions h2{margin:20px 10px 6px}
+#drawer footer{border-top:1px solid var(--line);padding-top:4px}
+#drawer footer .banner{margin:0 0 8px}
+#test{width:100%;min-height:42px;font-size:14px;font-weight:500}
+#offline{margin:0 12px 6px}
+
 select{-webkit-appearance:none;appearance:none;min-height:48px}
 .hint{color:var(--muted);font-size:13px;margin:14px 4px 0}
 
-#pair{text-align:center;margin-top:18vh}
+#pair{text-align:center;padding:18vh 24px 0;max-width:420px;margin:auto}
 #pair img{width:84px;height:84px;border-radius:20px}
 #pair h2{font-size:22px;color:var(--text);text-transform:none;letter-spacing:0;margin:20px 0 8px}
 #pair p{color:var(--muted);margin:0 auto 24px;max-width:320px}
@@ -131,60 +167,64 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
 @media (prefers-reduced-motion:reduce){*,*::after{animation:none !important;transition:none !important}}
 </style>
 
-<main>
-  <form id="pair" hidden>
-    <img src="/icon.png" alt="">
-    <h2>Pair with your Mac</h2>
-    <p>Run <b>off-desk pair</b> on your Mac and enter the code. On iPhone, add this page to your Home Screen first and pair from there.</p>
-    <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="0000 0000" aria-label="Pairing code">
-    <button class="primary">Pair</button>
-  </form>
+<form id="pair" hidden>
+  <img src="/icon.png" alt="">
+  <h2>Pair with your Mac</h2>
+  <p>Run <b>off-desk pair</b> on your Mac and enter the code. On iPhone, add this page to your Home Screen first and pair from there.</p>
+  <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="0000 0000" aria-label="Pairing code">
+  <button class="primary">Pair</button>
+</form>
 
-  <div id="app" hidden>
-    <header>
-      <h1>off-desk</h1>
-      <button class="icon" id="open-settings" aria-label="Settings"></button>
-    </header>
+<div id="app" hidden>
+  <header>
+    <button class="icon" id="menu" aria-label="Sessions"><span id="badge" hidden></span></button>
+    <div id="title"><b></b><small></small></div>
+    <button class="icon" id="compose" aria-label="New task"></button>
+  </header>
+  <div class="banner" id="offline" role="alert" hidden><span>Can't reach your Mac. Is Tailscale on, and the Mac awake?</span></div>
+  <div id="scroll">
+    <div id="home">
+      <div class="hello"><b>What should Claude work on?</b><span>It runs on your Mac. You'll hear when it needs you.</span></div>
+      <form id="task">
+        <textarea id="prompt" placeholder="Describe a task..." aria-label="Task"></textarea>
+        <div class="opts">
+          <select id="dir" aria-label="Project"></select>
+          <select id="permission" aria-label="Permissions">
+            <option value="manual">Ask me first</option>
+            <option value="acceptEdits">Accept edits</option>
+            <option value="auto">Auto</option>
+          </select>
+        </div>
+        <button class="primary" id="start" disabled>Start task</button>
+      </form>
+      <div id="waiting"></div>
+    </div>
+    <div id="session" hidden>
+      <div id="messages"></div>
+      <div id="list"></div>
+    </div>
+  </div>
+  <div id="composer" hidden>
+    <div class="reply" id="reply"><textarea id="input" rows="1" placeholder="Reply to Claude..." aria-label="Reply to Claude"></textarea><button type="button" class="primary" id="send" aria-label="Send" disabled></button></div>
+    <button type="button" class="quiet" id="done">No reply needed</button>
+    <p class="hint" id="hint"></p>
+  </div>
+</div>
+
+<div id="scrim"></div>
+<aside id="drawer" aria-label="Sessions">
+  <div class="brand"><b>off-desk</b><button class="icon" id="close" aria-label="Close"></button></div>
+  <button class="primary" id="new"><span>New task</span></button>
+  <div id="sessions"></div>
+  <footer>
     <div id="status">
       <div class="text"><b id="status-title"></b><small id="status-detail"></small></div>
       <button class="switch" id="mode" role="switch" aria-label="Away mode"></button>
     </div>
-    <div class="banner" id="push-banner" hidden>
-      <span>Notifications are off on this device.</span>
-      <button id="push">Turn on</button>
-    </div>
-    <div class="banner" id="offline" role="alert" hidden><span>Can't reach your Mac. Is Tailscale on, and the Mac awake?</span></div>
-
-    <section id="needs" hidden><h2>Needs you</h2><div id="list"></div></section>
-    <section id="done" hidden><h2>Finished</h2><div id="finished"></div></section>
-    <p id="empty" hidden><b>All clear</b>When Claude needs you or finishes something, it'll show up here.</p>
-
-    <div id="bar"><button class="primary" id="new">New task</button></div>
-  </div>
-</main>
-
-<dialog id="task-sheet" aria-labelledby="task-title">
-  <form id="task">
-    <div class="sheet-head"><b id="task-title">New task</b><button type="button" class="icon" data-close aria-label="Close"></button></div>
-    <label for="dir">Project</label>
-    <select id="dir"></select>
-    <label for="prompt">Task</label>
-    <textarea id="prompt" rows="5" placeholder="What should Claude do?"></textarea>
-    <label for="permission">Permissions</label>
-    <select id="permission">
-      <option value="manual">Ask me first</option>
-      <option value="acceptEdits">Accept edits, ask for the rest</option>
-      <option value="auto">Auto, ask only when it has to</option>
-    </select>
-    <button class="primary wide" id="start" disabled>Start task</button>
-  </form>
-</dialog>
-
-<dialog id="settings" aria-labelledby="settings-title">
-  <div class="sheet-head"><b id="settings-title">Settings</b><button type="button" class="icon" data-close aria-label="Close"></button></div>
-  <button class="wide" id="test" style="margin-top:8px">Send test notification</button>
-  <p class="hint" id="settings-hint"></p>
-</dialog>
+    <div class="banner" id="push-banner" hidden><span>Notifications are off on this device.</span><button id="push">Turn on</button></div>
+    <button id="test">Send test notification</button>
+  </footer>
+</aside>
 
 <div id="toast" popover="manual" role="status"></div>
 <script src="/app.js"></script>
