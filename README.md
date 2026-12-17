@@ -23,8 +23,9 @@ On the iPhone: scan the QR code, **Share → Add to Home Screen**, open off-desk
 
 | | |
 |---|---|
-| Leaving your desk | `off-desk away`, or tap **At desk** in the app |
-| Coming back | `off-desk back`, or tap **Away** |
+| Leaving your desk | Lock your Mac (⌃⌘Q). Or `off-desk away`, or tap **At desk** in the app |
+| Coming back | Unlock your Mac. If you turned Away on yourself: `off-desk back`, or tap **Away** |
+| Disable auto-away | `off-desk auto off` (and `on` to re-enable) |
 | What's going on | `off-desk status` |
 | Lost your phone | `off-desk unpair` |
 | Remove it all | `off-desk uninstall` |

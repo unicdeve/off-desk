@@ -35,6 +35,9 @@ pre{background:var(--code);border-radius:12px;padding:12px;margin:0 0 12px;white
 #pair input{background:var(--card);text-align:center;font-size:24px;letter-spacing:4px;margin-bottom:12px}
 #pair button,#push{width:100%}
 #push{margin-bottom:14px}
+#warning{background:var(--card);border-left:4px solid #f0a020;border-radius:12px;padding:12px;margin-bottom:14px;font-size:14px}
+#test{width:100%;margin-top:24px}
+#result{text-align:center;color:var(--muted);font-size:14px;margin-top:10px}
 </style>
 <main>
   <header><h1>off-desk</h1><button id="mode" hidden></button></header>
@@ -43,10 +46,13 @@ pre{background:var(--code);border-radius:12px;padding:12px;margin:0 0 12px;white
     <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="0000 0000">
     <button class="allow">Pair</button>
   </form>
+  <div id="warning" hidden></div>
   <button id="push" hidden>Turn on notifications</button>
   <div id="error" role="alert"></div>
   <div id="list"></div>
   <p id="empty" hidden>Nothing needs you right now.</p>
+  <button id="test" hidden>Send test notification</button>
+  <div id="result" role="status"></div>
 </main>
 <script src="/app.js"></script>
 </html>

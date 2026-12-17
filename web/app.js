@@ -50,6 +50,10 @@ function render() {
   $("mode").hidden = !state;
   $("push").hidden = !state || state.push || !("PushManager" in window);
   $("empty").hidden = !state || state.pending.length > 0;
+  $("test").hidden = !state || !state.push;
+  $("warning").hidden = !state || state.away;
+  if (state && !state.away) $("warning").textContent = "You're at your desk, so you won't be notified. " +
+    (state.autoAway ? "Lock your Mac or tap At desk to switch to Away." : "Tap At desk to switch to Away.");
   if (state) {
     $("mode").textContent = state.away ? "Away" : "At desk";
     $("mode").classList.toggle("on", state.away);
@@ -105,6 +109,18 @@ $("push").onclick = async () => {
     $("error").textContent = e.message;
   }
   refresh();
+};
+
+$("test").onclick = async () => {
+  $("test").disabled = true;
+  $("result").textContent = "Sending...";
+  try {
+    const res = await post("/api/test-push", {});
+    $("result").textContent = res.ok ? "Sent. It should arrive in a few seconds." : await res.text();
+  } catch {
+    $("result").textContent = "Can't reach your Mac. Nothing was sent.";
+  }
+  $("test").disabled = false;
 };
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");

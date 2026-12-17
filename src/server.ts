@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import * as webpush from "web-push";
+import { isScreenLocked } from "./lock";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
 type HookEvent = {
@@ -21,7 +22,7 @@ type Pending = {
   finish: (decision?: object) => void;
 };
 
-export function startServer(ports = { hook: hookPort, web: webPort }) {
+export function startServer(ports = { hook: hookPort, web: webPort }, readLock = isScreenLocked) {
   const state = loadState();
   const pending = new Map<string, Pending>();
   let pairing: { code: string; expires: number; attempts: number } | null = null;
@@ -40,39 +41,60 @@ export function startServer(ports = { hook: hookPort, web: webPort }) {
     }
   }
 
+  function send(d: Device, payload: { title: string; body: string }) {
+    return webpush
+      .sendNotification(d.push!, JSON.stringify(payload), {
+        TTL: 3600,
+        urgency: "high",
+        timeout: 10_000,
+        vapidDetails: { subject: "https://github.com/web-push-libs/web-push", ...state.vapid },
+      })
+      .catch((e) => {
+        console.error(`push to ${d.name} failed:`, e.statusCode ?? e.message, e.body ?? "");
+        if (e.statusCode === 404 || e.statusCode === 410) {
+          delete d.push;
+          saveState(state);
+        }
+        throw e;
+      });
+  }
+
   function notify(p: Pending) {
     const input = p.input as Record<string, unknown> | null;
     const detail = String(input?.command ?? input?.file_path ?? input?.url ?? "");
-    const payload = JSON.stringify({
+    const payload = {
       title: `${basename(p.cwd)}: ${p.tool}`,
       body: detail.slice(0, 180) || "Claude is waiting for you",
-    });
-    for (const d of state.devices) {
-      if (!d.push) continue;
-      webpush
-        .sendNotification(d.push, payload, {
-          TTL: 3600,
-          urgency: "high",
-          timeout: 10_000,
-          vapidDetails: { subject: "https://github.com/web-push-libs/web-push", ...state.vapid },
-        })
-        .catch((e) => {
-          console.error(`push to ${d.name} failed:`, e.statusCode ?? e.message, e.body ?? "");
-          if (e.statusCode === 404 || e.statusCode === 410) {
-            delete d.push;
-            saveState(state);
-          }
-        });
-    }
+    };
+    for (const d of state.devices) if (d.push) send(d, payload).catch(() => {});
   }
 
-  function setAway(away: boolean) {
+  function setAway(away: boolean, fromLock = false) {
     const was = state.away;
     state.away = away;
+    state.awayFromLock = away && fromLock;
     saveState(state);
     syncCaffeinate();
     // Something may have got stuck before you remembered to flip the switch.
     if (away && !was) pending.forEach(notify);
+  }
+
+  // Acts only when the lock state changes, so a manual choice sticks until the next lock or unlock.
+  let lastLocked: boolean | null = null;
+  async function checkLock() {
+    if (state.autoAway === false) return;
+    const locked = await readLock();
+    if (locked === null || locked === lastLocked || state.autoAway === false) return;
+    lastLocked = locked;
+    if (locked && !state.away) setAway(true, true);
+    else if (!locked && state.awayFromLock) setAway(false);
+  }
+
+  function setAutoAway(on: boolean) {
+    state.autoAway = on;
+    lastLocked = null;
+    if (!on && state.awayFromLock) setAway(false);
+    else saveState(state);
   }
 
   function clear(match: (p: Pending) => boolean, firstOnly = false) {
@@ -145,6 +167,7 @@ export function startServer(ports = { hook: hookPort, web: webPort }) {
       if (path === "/status") {
         return Response.json({
           away: state.away,
+          autoAway: state.autoAway !== false,
           pending: pending.size,
           devices: state.devices.map(({ id, name, push }) => ({ id, name, push: !!push })),
         });
@@ -158,6 +181,9 @@ export function startServer(ports = { hook: hookPort, web: webPort }) {
         case "/away":
           setAway(body.away === true);
           return Response.json({ away: state.away });
+        case "/auto":
+          setAutoAway(body.on === true);
+          return Response.json({ autoAway: state.autoAway });
         case "/pair":
           pairing = { code: String(randomInt(1e8)).padStart(8, "0"), expires: Date.now() + 600_000, attempts: 0 };
           return Response.json({ code: pairing.code });
@@ -226,6 +252,7 @@ export function startServer(ports = { hook: hookPort, web: webPort }) {
       if (path === "/api/state" && req.method === "GET") {
         return Response.json({
           away: state.away,
+          autoAway: state.autoAway !== false,
           vapidKey: state.vapid.publicKey,
           push: !!device.push,
           pending: [...pending.values()].map(({ finish, ...p }) => p),
@@ -252,6 +279,15 @@ export function startServer(ports = { hook: hookPort, web: webPort }) {
           } else return new Response("bad behavior", { status: 400 });
           return new Response(null, { status: 204 });
         }
+        case "/api/test-push": {
+          if (!device.push) return new Response("Notifications aren't turned on for this device.", { status: 400 });
+          try {
+            await send(device, { title: "off-desk test", body: "If you can see this, notifications work." });
+          } catch (e: any) {
+            return new Response(`Couldn't send it (${e.statusCode ?? e.message}). Details are in ~/.off-desk/server.log`, { status: 502 });
+          }
+          return new Response(null, { status: 204 });
+        }
         case "/api/push": {
           let url: URL;
           try {
@@ -273,11 +309,15 @@ export function startServer(ports = { hook: hookPort, web: webPort }) {
   });
 
   syncCaffeinate();
+  void checkLock();
+  const lockTimer = setInterval(checkLock, 2000);
 
   return {
+    checkLock,
     hookPort: hookServer.port!,
     webPort: webServer.port!,
     stop() {
+      clearInterval(lockTimer);
       clear(() => true);
       caffeinate?.kill();
       hookServer.stop(true);

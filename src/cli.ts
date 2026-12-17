@@ -118,9 +118,19 @@ On your iPhone (with Tailscale on):
     console.log("Welcome back. Notifications off.");
   },
 
+  async auto() {
+    const arg = process.argv[3];
+    if (arg !== "on" && arg !== "off") {
+      console.error("Usage: off-desk auto on|off");
+      process.exit(1);
+    }
+    await call("/auto", { on: arg === "on" });
+    console.log(arg === "on" ? "Away mode will turn on when you lock your Mac." : "Auto-away is off. Use `off-desk away` and `off-desk back`.");
+  },
+
   async status() {
     const s = await call("/status");
-    console.log(`Mode:    ${s.away ? "away" : "at desk"}\nWaiting: ${s.pending}\nDevices: ${
+    console.log(`Mode:    ${s.away ? "away" : "at desk"}\nAuto:    ${s.autoAway ? "away when locked" : "off"}\nWaiting: ${s.pending}\nDevices: ${
       s.devices.map((d: any) => `${d.name}${d.push ? "" : " (notifications off)"}`).join(", ") || "none"}`);
   },
 };
@@ -132,6 +142,7 @@ if (!run) {
   pair       connect your phone
   away       notify my phone when Claude needs me, keep the Mac awake
   back       stop notifying
+  auto       on|off: turn away mode on when the Mac is locked
   status     show mode, waiting requests, devices
   unpair     sign out every device
   uninstall  remove the hooks and the background service

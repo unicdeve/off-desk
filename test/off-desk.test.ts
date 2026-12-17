@@ -10,6 +10,7 @@ const { startServer } = await import("../src/server");
 const { withHooks, withoutHooks } = await import("../src/install");
 
 let s: ReturnType<typeof startServer>, cookie = "";
+let locked: boolean | null = null;
 const local = (path: string, body: object) =>
   fetch(`http://127.0.0.1:${s.hookPort}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const web = (path: string, body?: object, c = cookie) =>
@@ -27,7 +28,7 @@ const waitFor = async (n: number) => {
 };
 
 beforeAll(async () => {
-  s = startServer({ hook: 0, web: 0 });
+  s = startServer({ hook: 0, web: 0 }, async () => locked);
   const { code } = (await (await local("/pair", {})).json()) as any;
   const res = await web("/api/pair", { code });
   cookie = res.headers.get("set-cookie")!.split(";")[0]!;
@@ -106,6 +107,60 @@ describe("requests", () => {
     });
   test("deciding on something gone is a 410", async () => {
     expect((await web("/api/decide", { id: "gone", behavior: "allow" })).status).toBe(410);
+  });
+});
+
+describe("auto-away", () => {
+  const away = async () => ((await (await web("/api/state")).json()) as any).away;
+  const screen = async (v: boolean | null) => { locked = v; await s.checkLock(); };
+
+  test("lock turns it on, unlock turns it off", async () => {
+    await screen(false);
+    expect(await away()).toBe(false);
+    await screen(true);
+    expect(await away()).toBe(true);
+    await screen(false);
+    expect(await away()).toBe(false);
+  });
+  test("unlock doesn't undo away that you set yourself", async () => {
+    await web("/api/away", { away: true });
+    await screen(true);
+    await screen(false);
+    expect(await away()).toBe(true);
+    await web("/api/away", { away: false });
+  });
+  test("switching to At desk while locked sticks", async () => {
+    await screen(true);
+    await web("/api/away", { away: false });
+    await s.checkLock();
+    expect(await away()).toBe(false);
+    await screen(false);
+  });
+  test("an unreadable lock state changes nothing", async () => {
+    await screen(true);
+    await screen(null);
+    expect(await away()).toBe(true);
+    await screen(false);
+  });
+  test("can be turned off", async () => {
+    await screen(true);
+    await local("/auto", { on: false });
+    expect(await away()).toBe(false);
+    await screen(false);
+    await screen(true);
+    expect(await away()).toBe(false);
+    await local("/auto", { on: true });
+  });
+});
+
+describe("test notification", () => {
+  test("needs a paired device", async () => {
+    expect((await web("/api/test-push", {}, "")).status).toBe(401);
+  });
+  test("explains when notifications are off", async () => {
+    const res = await web("/api/test-push", {});
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("aren't turned on");
   });
 });
 

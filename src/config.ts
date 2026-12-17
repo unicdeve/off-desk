@@ -13,6 +13,10 @@ export type Device = {
 
 export type State = {
   away: boolean;
+  /** Turn away on when the screen locks. Missing means on. */
+  autoAway?: boolean;
+  /** Away was turned on by a lock, so an unlock may turn it off again. */
+  awayFromLock?: boolean;
   vapid: { publicKey: string; privateKey: string };
   devices: Device[];
 };
