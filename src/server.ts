@@ -81,10 +81,11 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
 
   // Acts only when the lock state changes, so a manual choice sticks until the next lock or unlock.
   let lastLocked: boolean | null = null;
+  const autoAwayOn = () => state.autoAway !== false;
   async function checkLock() {
-    if (state.autoAway === false) return;
+    if (!autoAwayOn()) return;
     const locked = await readLock();
-    if (locked === null || locked === lastLocked || state.autoAway === false) return;
+    if (locked === null || locked === lastLocked || !autoAwayOn()) return;
     lastLocked = locked;
     if (locked && !state.away) setAway(true, true);
     else if (!locked && state.awayFromLock) setAway(false);

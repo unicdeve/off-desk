@@ -8,10 +8,17 @@
   },
   "scripts": {
     "start": "bun src/cli.ts start",
-    "test": "bun test test"
+    "test": "bun test test",
+    "typecheck": "tsc"
   },
   "dependencies": {
     "qrcode-terminal": "^0.12.0",
     "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/qrcode-terminal": "^0.12.2",
+    "@types/web-push": "^3.6.4",
+    "typescript": "5"
   }
 }
