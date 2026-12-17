@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
+import { listProjects, modes, startTask, type Mode } from "./tasks";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
 type HookEvent = {
@@ -53,7 +54,11 @@ type Pending = {
   finish: (decision?: object) => void;
 };
 
-export function startServer(ports = { hook: hookPort, web: webPort }, readLock = isScreenLocked) {
+export function startServer(
+  ports = { hook: hookPort, web: webPort },
+  readLock = isScreenLocked,
+  tasks = { listProjects, startTask },
+) {
   const state = loadState();
   const pending = new Map<string, Pending>();
   const finished = new Map<string, Finished>();
@@ -294,6 +299,7 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
   const webServer = Bun.serve({
     hostname: "127.0.0.1",
     port: ports.web,
+    idleTimeout: 60, // starting a task can take longer than Bun's 10s default
     async fetch(req) {
       const path = new URL(req.url).pathname;
       if (req.method === "GET" && Object.hasOwn(assets, path)) {
@@ -336,10 +342,24 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
           finished: [...finished.values()].map(({ finish, ...f }) => f),
         });
       }
+      if (path === "/api/projects" && req.method === "GET") return Response.json(tasks.listProjects());
       if (req.method !== "POST") return new Response("not found", { status: 404 });
       const body = await json(req);
       if (!body) return new Response("expected json", { status: 400 });
       switch (path) {
+        case "/api/tasks": {
+          const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+          if (!prompt) return new Response("Describe the task first.", { status: 400 });
+          if (!modes.includes(body.mode)) return new Response("Unknown permission mode.", { status: 400 });
+          if (!tasks.listProjects().includes(body.dir)) return new Response("That folder isn't one you've trusted in Claude Code.", { status: 400 });
+          try {
+            const id = await tasks.startTask({ dir: body.dir, prompt, mode: body.mode as Mode });
+            return Response.json({ id });
+          } catch (e: any) {
+            console.error("could not start task:", e.message);
+            return new Response(`Couldn't start Claude: ${e.message}`, { status: 502 });
+          }
+        }
         case "/api/away":
           setAway(body.away === true);
           return Response.json({ away: state.away });

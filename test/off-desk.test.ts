@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,18 @@ process.env.OFF_DESK_HOME = dir;
 process.env.OFF_DESK_NO_CAFFEINATE = "1";
 const { startServer } = await import("../src/server");
 const { withHooks, withoutHooks } = await import("../src/install");
+const { claudeArgs, listProjects } = await import("../src/tasks");
+
+const started: object[] = [];
+let startError: string | null = null;
+const fakeTasks = {
+  listProjects: () => ["/code/api"],
+  startTask: async (task: object) => {
+    if (startError) throw new Error(startError);
+    started.push(task);
+    return "abc123";
+  },
+};
 
 let s: ReturnType<typeof startServer>, cookie = "";
 let locked: boolean | null = null;
@@ -28,7 +40,7 @@ const waitFor = async (n: number) => {
 };
 
 beforeAll(async () => {
-  s = startServer({ hook: 0, web: 0 }, async () => locked);
+  s = startServer({ hook: 0, web: 0 }, async () => locked, fakeTasks);
   const { code } = (await (await local("/pair", {})).json()) as any;
   const res = await web("/api/pair", { code });
   cookie = res.headers.get("set-cookie")!.split(";")[0]!;
@@ -204,6 +216,54 @@ describe("finished sessions", () => {
     expect(await finished()).toHaveLength(1);
     await web("/api/reply", { id: b.id, dismiss: true });
     await second;
+  });
+});
+
+describe("new tasks", () => {
+  const task = { dir: "/code/api", prompt: "fix the login bug", mode: "manual" };
+
+  test("starts Claude in the chosen project", async () => {
+    const res = await web("/api/tasks", task);
+    expect(await res.json()).toEqual({ id: "abc123" });
+    expect(started.pop()).toEqual(task);
+  });
+  test("needs a paired device", async () => {
+    expect((await web("/api/tasks", task, "")).status).toBe(401);
+    expect((await web("/api/projects", undefined, "")).status).toBe(401);
+    expect(started).toEqual([]);
+  });
+  for (const [name, change] of Object.entries({
+    "an untrusted folder": { dir: "/etc" },
+    "a path that escapes a trusted folder": { dir: "/code/api/../../etc" },
+    "bypassPermissions": { mode: "bypassPermissions" },
+    "an empty prompt": { prompt: "   " },
+  }))
+    test(`refuses ${name}`, async () => {
+      expect((await web("/api/tasks", { ...task, ...change })).status).toBe(400);
+      expect(started).toEqual([]);
+    });
+  test("reports why Claude didn't start", async () => {
+    startError = "not logged in";
+    const res = await web("/api/tasks", task);
+    startError = null;
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain("not logged in");
+  });
+  test("a prompt that looks like a flag stays a prompt", () => {
+    const args = claudeArgs({ ...task, mode: "manual", prompt: "--dangerously-skip-permissions" });
+    expect(args.slice(-2)).toEqual(["--", "--dangerously-skip-permissions"]);
+  });
+  test("lists only trusted folders that exist", () => {
+    const home = join(dir, "fake-home");
+    const trusted = join(process.cwd(), "src"), untrusted = join(process.cwd(), "web");
+    mkdirSync(home);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: {
+      [trusted]: { hasTrustDialogAccepted: true },
+      [untrusted]: { hasTrustDialogAccepted: false },
+      "/does/not/exist": { hasTrustDialogAccepted: true },
+      [home]: { hasTrustDialogAccepted: true },
+    }}));
+    expect(listProjects(home)).toEqual([trusted]);
   });
 });
 

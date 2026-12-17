@@ -28,6 +28,7 @@ function finishedCard(f) {
     el("button", { className: "quiet", textContent: "Dismiss", onclick: () => submit({ dismiss: true }) }));
 }
 let state = null;
+let composing = false;
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -122,10 +123,12 @@ function card(p) {
 
 function render() {
   $("pair").hidden = !!state;
+  $("new").hidden = !state || composing;
+  $("task").hidden = !state || !composing;
   $("mode").hidden = !state;
   $("push").hidden = !state || state.push || !("PushManager" in window);
   const finished = state?.finished ?? [];
-  $("empty").hidden = !state || state.pending.length + finished.length > 0;
+  $("empty").hidden = !state || composing || state.pending.length + finished.length > 0;
   $("test").hidden = !state || !state.push;
   $("warning").hidden = !state || state.away;
   if (state && !state.away) $("warning").textContent = "You're at your desk, so you won't be notified. " +
@@ -190,6 +193,60 @@ $("push").onclick = async () => {
     $("error").textContent = e.message;
   }
   refresh();
+};
+
+const baseName = (dir) => dir.split("/").pop();
+const syncStart = () => { $("start").disabled = !$("prompt").value.trim() || !$("dir").value; };
+$("prompt").oninput = syncStart;
+
+$("new").onclick = async () => {
+  $("error").textContent = $("notice").textContent = "";
+  try {
+    const res = await fetch("/api/projects");
+    if (!res.ok) throw new Error();
+    const dirs = await res.json();
+    if (!dirs.length) { $("error").textContent = "No trusted projects found. Open a project in Claude Code on your Mac first."; return; }
+    const names = dirs.map(baseName);
+    $("dir").replaceChildren(...dirs.map((dir, i) => el("option", {
+      value: dir,
+      // Two projects can share a folder name. Show the parent too when they do.
+      textContent: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : dir.split("/").slice(-2).join("/"),
+    })));
+    const last = localStorage.getItem("dir");
+    if (dirs.includes(last)) $("dir").value = last;
+  } catch {
+    $("error").textContent = "Can't reach your Mac.";
+    return;
+  }
+  composing = true;
+  syncStart();
+  render();
+};
+
+$("cancel").onclick = () => { composing = false; $("error").textContent = ""; render(); };
+
+$("task").onsubmit = async (e) => {
+  e.preventDefault();
+  if ($("start").disabled) return;
+  $("start").disabled = true;
+  $("error").textContent = "";
+  $("notice").textContent = "Starting...";
+  const dir = $("dir").value;
+  try {
+    const res = await post("/api/tasks", { dir, prompt: $("prompt").value, mode: $("permission").value });
+    if (!res.ok) throw new Error(await res.text());
+    const { id } = await res.json();
+    localStorage.setItem("dir", dir);
+    $("prompt").value = "";
+    composing = false;
+    $("notice").textContent = `Started in ${baseName(dir)}. It'll show up here when Claude needs you or finishes. On your Mac: claude attach ${id}`;
+  } catch (err) {
+    $("notice").textContent = "";
+    // A network failure doesn't tell us whether the task started, so don't invite a blind retry.
+    $("error").textContent = err instanceof TypeError ? "Lost the connection to your Mac. The task may have started: check before sending it again." : err.message;
+  }
+  syncStart();
+  render();
 };
 
 $("test").onclick = async () => {
