@@ -123,15 +123,12 @@ legend small{font-weight:400;font-size:13px;color:var(--muted)}
 .hello span{color:var(--muted);font-size:15px}
 #task{background:var(--card);border-radius:24px;padding:14px;box-shadow:var(--shadow)}
 #task textarea{background:transparent;resize:none;min-height:84px;padding:0;font-size:17px;outline:none}
-#task .opts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
-#task #permission{flex:1 1 0}
-#task #model,#task #effort{flex:1 1 0}
-#task .opts .break{flex:1 1 100%;height:0}
-#task select{flex:1 1 0;width:auto;min-width:0;min-height:36px;font-size:13px;font-weight:500;padding:8px 28px 8px 12px;border-radius:99px;text-overflow:ellipsis;
+#task .opts{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:8px;margin-top:12px}
+#task select{width:100%;min-width:0;min-height:36px;font-size:13px;font-weight:500;padding:8px 28px 8px 12px;border-radius:99px;text-overflow:ellipsis;
   background:var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238a8a90' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") right 10px center/12px no-repeat}
 #task .wt{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--muted,inherit)}
 #task .wt input{width:auto;min-height:0;margin:0}
-#task #start{flex:none;width:44px;min-height:44px;height:44px;padding:0;margin-left:auto;border-radius:50%;display:grid;place-items:center}
+#task #start{grid-column:1/-1;justify-self:end;width:44px;min-height:44px;height:44px;padding:0;border-radius:50%;display:grid;place-items:center}
 #task #start svg{width:22px;height:22px}
 #task #start[data-busy="1"]{animation:pulse 1s infinite}
 #waiting{margin-top:8px}
@@ -245,7 +242,6 @@ select{-webkit-appearance:none;appearance:none;min-height:48px}
             <option value="acceptEdits">Accept edits</option>
             <option value="auto">Auto</option>
           </select>
-          <span class="break"></span>
           <select id="model" aria-label="Model">
             <option value="">Model</option>
             <option value="fable">Fable</option>
