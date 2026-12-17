@@ -123,7 +123,7 @@ legend small{font-weight:400;font-size:13px;color:var(--muted)}
 @keyframes pulse{50%{opacity:.3}}
 .item .text{min-width:0}
 .item b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item small{display:block;color:var(--muted);font-size:12px}
+.item small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 #messages{display:flex;flex-direction:column;gap:16px;margin-bottom:16px}
 .msg.user{align-self:flex-end;max-width:88%;background:var(--card);border-radius:20px 20px 6px 20px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.45}
@@ -160,7 +160,7 @@ body.drawer #drawer{transform:none;visibility:visible}
 #drawer .brand .icon{margin-right:-6px}
 #new{display:flex;align-items:center;gap:10px;justify-content:center}
 #new svg{width:20px;height:20px}
-#sessions{flex:1;overflow-y:auto;overscroll-behavior:contain;margin-top:4px}
+#sessions{flex:1;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;margin-top:4px}
 #sessions h2{margin:20px 10px 6px}
 #drawer footer{border-top:1px solid var(--line);padding-top:4px}
 #drawer footer .banner{margin:0 0 8px}
