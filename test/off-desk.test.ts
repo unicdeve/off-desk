@@ -1,0 +1,127 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "off-desk-test-"));
+process.env.OFF_DESK_HOME = dir;
+process.env.OFF_DESK_NO_CAFFEINATE = "1";
+const { startServer } = await import("../src/server");
+const { withHooks, withoutHooks } = await import("../src/install");
+
+let s: ReturnType<typeof startServer>, cookie = "";
+const local = (path: string, body: object) =>
+  fetch(`http://127.0.0.1:${s.hookPort}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const web = (path: string, body?: object, c = cookie) =>
+  fetch(`http://127.0.0.1:${s.webPort}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { "content-type": "application/json", cookie: c },
+    body: body && JSON.stringify(body),
+  });
+const ask = (tool = "Bash", input: object = { command: "ls" }, session = "a") =>
+  local("/hook", { hook_event_name: "PermissionRequest", session_id: session, cwd: "/x", tool_name: tool, tool_input: input });
+const list = async () => ((await (await web("/api/state")).json()) as any).pending;
+const waitFor = async (n: number) => {
+  for (let i = 0; i < 100; i++) { const l = await list(); if (l.length === n) return l; await Bun.sleep(20); }
+  throw new Error(`never saw ${n} pending`);
+};
+
+beforeAll(async () => {
+  s = startServer({ hook: 0, web: 0 });
+  const { code } = (await (await local("/pair", {})).json()) as any;
+  const res = await web("/api/pair", { code });
+  cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+});
+afterAll(() => { s.stop(); rmSync(dir, { recursive: true }); });
+
+describe("auth", () => {
+  test("no cookie, no access", async () => {
+    expect((await web("/api/state", undefined, "")).status).toBe(401);
+    expect((await web("/api/decide", { id: "x", behavior: "allow" }, "")).status).toBe(401);
+    expect((await web("/api/away", { away: true }, "off_desk=nope")).status).toBe(401);
+  });
+  test("hook and admin routes are not on the web port", async () => {
+    expect((await web("/hook", {})).status).toBe(404);
+    expect((await web("/pair", {})).status).toBe(404);
+  });
+  test("code locks after 5 wrong tries", async () => {
+    const { code } = (await (await local("/pair", {})).json()) as any;
+    for (let i = 0; i < 5; i++) expect((await web("/api/pair", { code: "bad" }, "")).status).toBe(403);
+    expect((await web("/api/pair", { code }, "")).status).toBe(403);
+  });
+  test("code is single use", async () => {
+    const { code } = (await (await local("/pair", {})).json()) as any;
+    expect((await web("/api/pair", { code }, "")).status).toBe(204);
+    expect((await web("/api/pair", { code }, "")).status).toBe(403);
+  });
+  test("push endpoint must be a real push service", async () => {
+    expect((await web("/api/push", { subscription: { endpoint: "https://evil.test/x" } })).status).toBe(400);
+  });
+});
+
+describe("requests", () => {
+  test("approve", async () => {
+    const hook = ask();
+    const [p] = await waitFor(1);
+    expect((await web("/api/decide", { id: p.id, behavior: "allow" })).status).toBe(204);
+    expect(((await (await hook).json()) as any).hookSpecificOutput.decision).toEqual({ behavior: "allow" });
+  });
+  test("deny with a note", async () => {
+    const hook = ask();
+    const [p] = await waitFor(1);
+    await web("/api/decide", { id: p.id, behavior: "deny", message: "use pnpm" });
+    expect(((await (await hook).json()) as any).hookSpecificOutput.decision).toEqual({ behavior: "deny", message: "use pnpm" });
+  });
+  test("dismiss makes no decision", async () => {
+    const hook = ask();
+    const [p] = await waitFor(1);
+    await web("/api/decide", { id: p.id, behavior: "dismiss" });
+    expect((await hook).status).toBe(204);
+  });
+  test("questions can't be blindly approved", async () => {
+    const hook = ask("AskUserQuestion", { questions: [] });
+    const [p] = await waitFor(1);
+    expect((await web("/api/decide", { id: p.id, behavior: "allow" })).status).toBe(400);
+    await web("/api/decide", { id: p.id, behavior: "dismiss" });
+    await hook;
+  });
+  test("PostToolUse clears only the matching call", async () => {
+    const one = ask("Bash", { command: "one" }), two = ask("Bash", { command: "two" });
+    await waitFor(2);
+    await local("/hook", { hook_event_name: "PostToolUse", session_id: "a", tool_name: "Bash", tool_input: { command: "two" } });
+    expect((await two).status).toBe(204);
+    expect((await waitFor(1))[0].input.command).toBe("one");
+    await local("/hook", { hook_event_name: "Stop", session_id: "a" });
+    expect((await one).status).toBe(204);
+  });
+  for (const event of ["Stop", "UserPromptSubmit", "SessionEnd"])
+    test(`${event} clears its own session only`, async () => {
+      const mine = ask("Bash", {}, "mine"), other = ask("Bash", {}, "other");
+      await waitFor(2);
+      await local("/hook", { hook_event_name: event, session_id: "mine" });
+      expect((await mine).status).toBe(204);
+      expect((await waitFor(1))[0].session).toBe("other");
+      await local("/hook", { hook_event_name: "Stop", session_id: "other" });
+      await other;
+    });
+  test("deciding on something gone is a 410", async () => {
+    expect((await web("/api/decide", { id: "gone", behavior: "allow" })).status).toBe(410);
+  });
+});
+
+describe("settings.json", () => {
+  const mine = { model: "opus", hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } };
+  test("install keeps existing settings and hooks", () => {
+    const out = withHooks(mine, "http://127.0.0.1:4780");
+    expect(out.model).toBe("opus");
+    expect(out.hooks.Stop).toHaveLength(2);
+    expect(out.hooks.PermissionRequest[0].hooks[0].timeout).toBe(14400);
+  });
+  test("installing twice doesn't duplicate", () => {
+    const once = withHooks(mine, "http://x");
+    expect(withHooks(once, "http://x")).toEqual(once);
+  });
+  test("uninstall restores the original exactly", () => {
+    expect(withoutHooks(withHooks(mine, "http://x"))).toEqual(mine);
+  });
+});
