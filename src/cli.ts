@@ -64,7 +64,12 @@ const commands: Record<string, () => unknown> = {
 </dict></plist>
 `);
     Bun.spawnSync(["launchctl", "bootout", `${domain}/${label}`]);
-    const res = Bun.spawnSync(["launchctl", "bootstrap", domain, plistPath]);
+    // bootout returns before launchd has finished stopping the old service, so bootstrap can fail at first.
+    let res = Bun.spawnSync(["launchctl", "bootstrap", domain, plistPath]);
+    for (let i = 0; res.exitCode !== 0 && i < 10; i++) {
+      Bun.sleepSync(500);
+      res = Bun.spawnSync(["launchctl", "bootstrap", domain, plistPath]);
+    }
     if (res.exitCode !== 0) {
       console.error(`Could not start the background service:\n${res.stderr}\nWait a few seconds and run install again.`);
       process.exit(1);
