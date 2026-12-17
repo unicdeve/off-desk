@@ -1,6 +1,32 @@
 const $ = (id) => document.getElementById(id);
 const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const cards = new Map();
+
+function finishedCard(f) {
+  const input = el("textarea", { rows: 3, placeholder: "Reply to Claude..." });
+  const send = el("button", { className: "allow", textContent: "Send", disabled: true });
+  input.oninput = () => { send.disabled = !input.value.trim(); };
+  const submit = async (body) => {
+    $("error").textContent = "";
+    send.disabled = true;
+    try {
+      const res = await post("/api/reply", { id: f.id, ...body });
+      if (!res.ok) { $("error").textContent = await res.text(); send.disabled = !input.value.trim(); }
+    } catch {
+      $("error").textContent = "Can't reach your Mac. Nothing was sent.";
+      send.disabled = !input.value.trim();
+    }
+    refresh();
+  };
+  send.onclick = () => submit({ message: input.value });
+  const time = new Date(f.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return el("div", { className: "card" },
+    el("div", { className: "meta", textContent: `${f.cwd.split("/").pop()} · ${time}`, title: f.cwd }),
+    el("div", { className: "tool", textContent: "Claude finished" }),
+    ...(f.message ? [el("pre", { className: "message", textContent: f.message })] : []),
+    input, el("div", { className: "row" }, send),
+    el("button", { className: "quiet", textContent: "Dismiss", onclick: () => submit({ dismiss: true }) }));
+}
 let state = null;
 
 function el(tag, props = {}, ...children) {
@@ -98,7 +124,8 @@ function render() {
   $("pair").hidden = !!state;
   $("mode").hidden = !state;
   $("push").hidden = !state || state.push || !("PushManager" in window);
-  $("empty").hidden = !state || state.pending.length > 0;
+  const finished = state?.finished ?? [];
+  $("empty").hidden = !state || state.pending.length + finished.length > 0;
   $("test").hidden = !state || !state.push;
   $("warning").hidden = !state || state.away;
   if (state && !state.away) $("warning").textContent = "You're at your desk, so you won't be notified. " +
@@ -108,12 +135,17 @@ function render() {
     $("mode").classList.toggle("on", state.away);
   }
   // Keyed update, so a half-typed note survives polling.
-  const ids = new Set((state?.pending ?? []).map((p) => p.id));
+  const ids = new Set([...(state?.pending ?? []), ...finished].map((p) => p.id));
   for (const [id, node] of cards) if (!ids.has(id)) { node.remove(); cards.delete(id); }
   for (const p of state?.pending ?? []) if (!cards.has(p.id)) {
     const node = card(p);
     cards.set(p.id, node);
     $("list").append(node);
+  }
+  for (const f of finished) if (!cards.has(f.id)) {
+    const node = finishedCard(f);
+    cards.set(f.id, node);
+    $("finished").append(node);
   }
 }
 

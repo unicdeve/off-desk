@@ -1,6 +1,6 @@
 # off-desk
 
-Approve or deny Claude Code permission requests, and answer its multiple-choice questions, from your phone.
+Approve or deny Claude Code permission requests, answer its multiple-choice questions, and reply when it finishes, from your phone.
 
 ## Setup
 
@@ -36,6 +36,7 @@ Requests show up in the app in both modes. **Away** adds push notifications and 
 
 - A `PermissionRequest` hook sends the request to the local service and waits up to 4 hours for an answer. The normal prompt stays on your Mac, so you can answer in either place.
 - `PostToolUse`, `Stop`, `UserPromptSubmit` and `SessionEnd` hooks clear requests that were handled on the Mac.
+- A second `Stop` hook waits in the background (`asyncRewake`) for up to 4 hours. Replying from the phone wakes the session with your message. It only runs in terminal and VS Code sessions, so `claude -p` is unaffected.
 - If the service is down, the hooks do nothing and Claude Code behaves as usual.
 
 ## Security

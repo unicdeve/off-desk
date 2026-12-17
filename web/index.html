@@ -33,6 +33,7 @@ legend{padding:0;margin-bottom:8px;font-weight:600}
 .option small{color:var(--muted);font-weight:400;font-size:13px}
 .option code{font:12px/1.4 ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
 button:disabled{opacity:.4}
+pre.message{font:15px/1.45 -apple-system,system-ui,sans-serif}
 .row{display:flex;gap:8px;margin-top:8px}.row>*{flex:1}
 .allow{background:var(--ok);color:#fff}.deny{background:var(--no);color:#fff}
 .quiet{background:transparent;color:var(--muted);font-weight:400;min-height:40px;width:100%}
@@ -58,6 +59,7 @@ button:disabled{opacity:.4}
   <button id="push" hidden>Turn on notifications</button>
   <div id="error" role="alert"></div>
   <div id="list"></div>
+  <div id="finished"></div>
   <p id="empty" hidden>Nothing needs you right now.</p>
   <button id="test" hidden>Send test notification</button>
   <div id="result" role="status"></div>

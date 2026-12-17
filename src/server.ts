@@ -10,6 +10,17 @@ type HookEvent = {
   cwd: string;
   tool_name?: string;
   tool_input?: unknown;
+  last_assistant_message?: string;
+};
+
+/** A session where Claude finished its turn, with a hook waiting in the background for a reply. */
+type Finished = {
+  id: string;
+  session: string;
+  cwd: string;
+  message: string;
+  createdAt: number;
+  finish: (reply?: string) => void;
 };
 
 type Question = { question: string };
@@ -45,6 +56,7 @@ type Pending = {
 export function startServer(ports = { hook: hookPort, web: webPort }, readLock = isScreenLocked) {
   const state = loadState();
   const pending = new Map<string, Pending>();
+  const finished = new Map<string, Finished>();
   let pairing: { code: string; expires: number; attempts: number } | null = null;
   let caffeinate: ReturnType<typeof Bun.spawn> | null = null;
 
@@ -79,15 +91,18 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
       });
   }
 
+  function broadcast(payload: { title: string; body: string }) {
+    for (const d of state.devices) if (d.push) send(d, payload).catch(() => {});
+  }
+
   function notify(p: Pending) {
     const input = p.input as Record<string, unknown> | null;
     const question = p.tool === "AskUserQuestion" ? questionsIn(input)[0]?.question : undefined;
     const detail = String(input?.command ?? input?.file_path ?? input?.url ?? "");
-    const payload = {
+    broadcast({
       title: `${basename(p.cwd)}: ${question ? "Claude has a question" : p.tool}`,
       body: (question ?? detail).slice(0, 180) || "Claude is waiting for you",
-    };
-    for (const d of state.devices) if (d.push) send(d, payload).catch(() => {});
+    });
   }
 
   function setAway(away: boolean, fromLock = false) {
@@ -127,10 +142,44 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
     }
   }
 
+  function clearFinished(session: string) {
+    for (const f of finished.values()) if (f.session === session) f.finish();
+  }
+
+  // Held open until you reply from your phone, or the session moves on without you.
+  // A reply is returned as plain text, which the hook hands to Claude Code to wake the session.
+  function waitForReply(ev: HookEvent, signal: AbortSignal) {
+    clearFinished(ev.session_id);
+    return new Promise<Response>((resolve) => {
+      const id = randomUUID();
+      const f: Finished = {
+        id,
+        session: ev.session_id,
+        cwd: ev.cwd,
+        message: ev.last_assistant_message ?? "",
+        createdAt: Date.now(),
+        finish(reply) {
+          if (!finished.delete(id)) return;
+          resolve(
+            reply
+              ? new Response(`The user sent this from their phone using off-desk. Treat it as their next message:\n\n${reply}`)
+              : new Response(null, { status: 204 }),
+          );
+        },
+      };
+      finished.set(id, f);
+      signal.addEventListener("abort", () => f.finish());
+      if (state.away) {
+        broadcast({ title: `${basename(f.cwd)}: Claude finished`, body: f.message.slice(0, 180) || "Ready for your next message" });
+      }
+    });
+  }
+
   function handleHook(ev: HookEvent, signal: AbortSignal): Response | Promise<Response> {
     const same = (p: Pending) => p.session === ev.session_id;
     switch (ev.hook_event_name) {
       case "PermissionRequest":
+        clearFinished(ev.session_id);
         return new Promise<Response>((resolve) => {
           const id = randomUUID();
           const p: Pending = {
@@ -155,6 +204,7 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
         });
       case "PostToolUse":
       case "PostToolUseFailure": {
+        clearFinished(ev.session_id);
         // PermissionRequest has no tool_use_id, so match on the call itself.
         const input = JSON.stringify(ev.tool_input ?? {});
         clear(
@@ -164,9 +214,12 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
         break;
       }
       case "Stop":
+        clear(same);
+        break;
       case "UserPromptSubmit":
       case "SessionEnd":
         clear(same);
+        clearFinished(ev.session_id);
         break;
     }
     return new Response(null, { status: 204 });
@@ -200,6 +253,8 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
       switch (path) {
         case "/hook":
           return handleHook(body, req.signal);
+        case "/finished":
+          return waitForReply(body, req.signal);
         case "/away":
           setAway(body.away === true);
           return Response.json({ away: state.away });
@@ -278,6 +333,7 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
           vapidKey: state.vapid.publicKey,
           push: !!device.push,
           pending: [...pending.values()].map(({ finish, ...p }) => p),
+          finished: [...finished.values()].map(({ finish, ...f }) => f),
         });
       }
       if (req.method !== "POST") return new Response("not found", { status: 404 });
@@ -303,6 +359,17 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
           } else if (body.behavior === "dismiss") {
             p.finish();
           } else return new Response("bad behavior", { status: 400 });
+          return new Response(null, { status: 204 });
+        }
+        case "/api/reply": {
+          const f = finished.get(body.id);
+          if (!f) return new Response("That session has moved on. Nothing was sent.", { status: 410 });
+          if (body.dismiss === true) f.finish();
+          else {
+            const message = typeof body.message === "string" ? body.message.trim() : "";
+            if (!message) return new Response("Write a message first.", { status: 400 });
+            f.finish(message);
+          }
           return new Response(null, { status: 204 });
         }
         case "/api/test-push": {
@@ -345,6 +412,7 @@ export function startServer(ports = { hook: hookPort, web: webPort }, readLock =
     stop() {
       clearInterval(lockTimer);
       clear(() => true);
+      finished.forEach((f) => f.finish());
       caffeinate?.kill();
       hookServer.stop(true);
       webServer.stop(true);

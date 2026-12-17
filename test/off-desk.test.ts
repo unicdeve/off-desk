@@ -149,6 +149,64 @@ describe("requests", () => {
   });
 });
 
+describe("finished sessions", () => {
+  const stop = (session = "f") => local("/finished", { hook_event_name: "Stop", session_id: session, cwd: "/x", last_assistant_message: "All done." });
+  const finished = async () => ((await (await web("/api/state")).json()) as any).finished;
+  const waitForFinished = async (session = "f") => {
+    for (let i = 0; i < 100; i++) { const f = (await finished()).find((f: any) => f.session === session); if (f) return f; await Bun.sleep(20); }
+    throw new Error("never showed up");
+  };
+
+  test("a reply is handed back to the waiting hook", async () => {
+    const hook = stop();
+    const f = await waitForFinished();
+    expect(f.message).toBe("All done.");
+    expect((await web("/api/reply", { id: f.id, message: "now run the tests" })).status).toBe(204);
+    expect(await (await hook).text()).toEndWith("\n\nnow run the tests");
+    expect(await finished()).toEqual([]);
+  });
+  test("empty replies are rejected, dismiss sends nothing", async () => {
+    const hook = stop();
+    const f = await waitForFinished();
+    expect((await web("/api/reply", { id: f.id, message: "   " })).status).toBe(400);
+    expect((await web("/api/reply", { id: f.id, dismiss: true })).status).toBe(204);
+    expect((await hook).status).toBe(204);
+  });
+  test("needs a paired device", async () => {
+    expect((await web("/api/reply", { id: "x", message: "hi" }, "")).status).toBe(401);
+  });
+  test("replying to a session that moved on is a 410", async () => {
+    expect((await web("/api/reply", { id: "gone", message: "hi" })).status).toBe(410);
+  });
+  for (const event of ["UserPromptSubmit", "SessionEnd", "PostToolUse"])
+    test(`${event} clears it`, async () => {
+      const hook = stop();
+      await waitForFinished();
+      await local("/hook", { hook_event_name: event, session_id: "f" });
+      expect((await hook).status).toBe(204);
+      expect(await finished()).toEqual([]);
+    });
+  test("the regular Stop hook doesn't clear it", async () => {
+    const hook = stop();
+    const f = await waitForFinished();
+    await local("/hook", { hook_event_name: "Stop", session_id: "f" });
+    expect(await finished()).toHaveLength(1);
+    await web("/api/reply", { id: f.id, dismiss: true });
+    await hook;
+  });
+  test("one card per session", async () => {
+    const first = stop();
+    const a = await waitForFinished();
+    const second = stop();
+    expect((await first).status).toBe(204);
+    const b = await waitForFinished();
+    expect(b.id).not.toBe(a.id);
+    expect(await finished()).toHaveLength(1);
+    await web("/api/reply", { id: b.id, dismiss: true });
+    await second;
+  });
+});
+
 describe("auto-away", () => {
   const away = async () => ((await (await web("/api/state")).json()) as any).away;
   const screen = async (v: boolean | null) => { locked = v; await s.checkLock(); };
@@ -208,13 +266,33 @@ describe("settings.json", () => {
   test("install keeps existing settings and hooks", () => {
     const out = withHooks(mine, "http://127.0.0.1:4780");
     expect(out.model).toBe("opus");
-    expect(out.hooks.Stop).toHaveLength(2);
+    expect(out.hooks.Stop).toHaveLength(3);
+    expect(out.hooks.Stop[2].hooks[0].asyncRewake).toBe(true);
     expect(out.hooks.PermissionRequest[0].hooks[0].timeout).toBe(14400);
   });
   test("installing twice doesn't duplicate", () => {
     const once = withHooks(mine, "http://x");
     expect(withHooks(once, "http://x")).toEqual(once);
   });
+  for (const entrypoint of ["sdk-cli", "sdk-ts", ""])
+    test(`the reply hook does nothing when the entrypoint is "${entrypoint}"`, async () => {
+      let called = false;
+      const server = Bun.serve({ port: 0, fetch: () => ((called = true), new Response("a reply")) });
+      const command = withHooks({}, `http://127.0.0.1:${server.port}`).hooks.Stop[1].hooks[0].command;
+      const proc = Bun.spawn(["/bin/sh", "-c", command], { env: { CLAUDE_CODE_ENTRYPOINT: entrypoint }, stdin: new Blob(["{}"]) });
+      expect(await proc.exited).toBe(0);
+      expect(called).toBe(false);
+      server.stop(true);
+    });
+  for (const entrypoint of ["cli", "claude-vscode"])
+    test(`the reply hook wakes a ${entrypoint} session with the reply`, async () => {
+      const server = Bun.serve({ port: 0, fetch: () => new Response("do the next thing") });
+      const command = withHooks({}, `http://127.0.0.1:${server.port}`).hooks.Stop[1].hooks[0].command;
+      const proc = Bun.spawn(["/bin/sh", "-c", command], { env: { CLAUDE_CODE_ENTRYPOINT: entrypoint }, stdin: new Blob(["{}"]), stderr: "pipe" });
+      expect(await new Response(proc.stderr).text()).toBe("do the next thing");
+      expect(await proc.exited).toBe(2);
+      server.stop(true);
+    });
   test("uninstall restores the original exactly", () => {
     expect(withoutHooks(withHooks(mine, "http://x"))).toEqual(mine);
   });

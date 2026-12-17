@@ -9,6 +9,17 @@ function command(url: string, maxTime: number) {
   return `curl -sf --max-time ${maxTime} -H 'content-type: application/json' --data-binary @- ${url}/hook || true ${marker}`;
 }
 
+// Runs in the background (asyncRewake). Exiting with code 2 wakes the session and gives Claude our output.
+// Only for interactive sessions: in `claude -p` it would keep the process alive until the timeout.
+function replyCommand(url: string, maxTime: number) {
+  return [
+    `case "$CLAUDE_CODE_ENTRYPOINT" in cli|claude-vscode) ;; *) exit 0 ;; esac;`,
+    `out=$(curl -sf --max-time ${maxTime} -H 'content-type: application/json' --data-binary @- ${url}/finished);`,
+    `if [ -n "$out" ]; then printf '%s' "$out" >&2; exit 2; fi;`,
+    `exit 0 ${marker}`,
+  ].join(" ");
+}
+
 function strip(settings: any) {
   for (const [event, groups] of Object.entries<any>(settings.hooks ?? {})) {
     if (!Array.isArray(groups)) continue;
@@ -32,6 +43,9 @@ export function withHooks(settings: any, url: string) {
       hooks: [{ type: "command", command: command(url, waits ? 14390 : 3), timeout: waits ? 14400 : 5 }],
     });
   }
+  out.hooks.Stop.push({
+    hooks: [{ type: "command", command: replyCommand(url, 14390), asyncRewake: true, timeout: 14400 }],
+  });
   return out;
 }
 
