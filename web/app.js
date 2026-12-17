@@ -385,7 +385,9 @@ function render() {
   $("hint").hidden = !!fin;
   $("hint").textContent = needs ? "Claude is waiting for your answer above."
     : session?.status === "working" ? "Claude is working. You can reply when it finishes."
-    : "This session isn't waiting for a reply. Continue it on your Mac, or start a new task.";
+    : "Replies are off for this session. It may be open on your Mac, or Claude isn't waiting for one. Continue it there, or start a new task.";
+  // Only an idle session can be released. If it isn't running in the background, the server says so.
+  $("release").hidden = !!fin || needs || session?.status === "working" || !session;
   $("send").disabled = !$("input").value.trim() || $("send").dataset.busy === "1";
 }
 
@@ -448,6 +450,12 @@ $("compact").onclick = async () => {
   await send("/api/compact", { id }, "Conversation compacted");
   $("compact").dataset.busy = "";
   $("compact").textContent = "Compact";
+  render();
+};
+$("release").onclick = async () => {
+  $("release").disabled = true;
+  await send("/api/stop", { id: route() }, "Closed. You can open it on your Mac now.");
+  $("release").disabled = false;
   render();
 };
 $("more").onclick = () => openActions($("more"), route());

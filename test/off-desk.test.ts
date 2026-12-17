@@ -15,7 +15,9 @@ const { contextFrom, messageFrom, transcripts } = await import("../src/sessions"
 const started: object[] = [];
 let startError: string | null = null;
 const compacted: string[] = [];
+const stopped: string[] = [];
 const fakeTasks = {
+  stop: async (id: string) => { if (id !== "known") return false; stopped.push(id); return true; },
   compact: async (id: string) => { compacted.push(id); },
   listProjects: () => ["/code/api"],
   startTask: async (task: object) => {
@@ -335,6 +337,15 @@ describe("sessions", () => {
     await event("SessionEnd");
     expect((await web("/api/compact", { id: "known" })).status).toBe(204);
     expect(compacted).toEqual(["known"]);
+  });
+  test("closing a background session needs a paired device, and an idle session that is running in the background", async () => {
+    expect((await web("/api/stop", { id: "known" }, "")).status).toBe(401);
+    expect((await web("/api/stop", { id: "nope" })).status).toBe(404);
+    await event("UserPromptSubmit");
+    expect((await web("/api/stop", { id: "known" })).status).toBe(409);
+    await event("SessionEnd");
+    expect((await web("/api/stop", { id: "known" })).status).toBe(204);
+    expect(stopped).toEqual(["known"]);
   });
   test("deleting needs a paired device and an idle, known session", async () => {
     expect((await web("/api/delete", { id: "known" }, "")).status).toBe(401);

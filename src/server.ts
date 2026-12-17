@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import * as webpush from "web-push";
 import { isScreenLocked } from "./lock";
 import { transcripts } from "./sessions";
-import { compactSession, listProjects, modes, startTask, type Mode } from "./tasks";
+import { compactSession, listProjects, stopBackground, modes, startTask, type Mode } from "./tasks";
 import { lowBattery, lidReady, realPower, spawnWatchdog, type Power } from "./lid";
 import { hookPort, loadState, saveState, webPort, type Device } from "./config";
 
@@ -59,7 +59,7 @@ type Pending = {
 export function startServer(
   ports = { hook: hookPort, web: webPort },
   readLock = isScreenLocked,
-  tasks: { listProjects: typeof listProjects; startTask: typeof startTask; compact?: typeof compactSession } = { listProjects, startTask, compact: compactSession },
+  tasks: { listProjects: typeof listProjects; startTask: typeof startTask; compact?: typeof compactSession; stop?: typeof stopBackground } = { listProjects, startTask, compact: compactSession, stop: stopBackground },
   sessions = transcripts(),
   power: Power = realPower,
 ) {
@@ -474,6 +474,20 @@ export function startServer(
           } finally {
             compacting.delete(session.id);
           }
+          return new Response(null, { status: 204 });
+        }
+        case "/api/stop": {
+          const id = body.id;
+          if (typeof id !== "string") return new Response("No such session.", { status: 404 });
+          if ([...pending.values()].some((p) => p.session === id)) return new Response("Claude is waiting on you. Answer it first.", { status: 409 });
+          if (Date.now() - (working.get(id) ?? 0) < 30 * 60_000) return new Response("Claude is still working. Try again when it's idle.", { status: 409 });
+          try {
+            if (!(await tasks.stop?.(id))) return new Response("This session isn't running in the background.", { status: 404 });
+          } catch (e: any) {
+            console.error("could not stop:", e.message);
+            return new Response(`Couldn't close it: ${e.message}`, { status: 502 });
+          }
+          clearFinished(id);
           return new Response(null, { status: 204 });
         }
         case "/api/decide": {
