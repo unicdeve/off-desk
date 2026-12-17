@@ -234,7 +234,7 @@ describe("new tasks", () => {
   test("starts Claude in the chosen project", async () => {
     const res = await web("/api/tasks", task);
     expect(await res.json()).toEqual({ id: "abc123" });
-    expect(started.pop()).toEqual(task);
+    expect(started.pop()).toEqual({ ...task, worktree: false });
   });
   test("needs a paired device", async () => {
     expect((await web("/api/tasks", task, "")).status).toBe(401);
@@ -261,6 +261,12 @@ describe("new tasks", () => {
   test("a prompt that looks like a flag stays a prompt", () => {
     const args = claudeArgs({ ...task, mode: "manual", prompt: "--dangerously-skip-permissions" });
     expect(args.slice(-2)).toEqual(["--", "--dangerously-skip-permissions"]);
+  });
+  test("a worktree task uses --worktree instead of disabling isolation", () => {
+    const args = claudeArgs({ ...task, mode: "manual", worktree: true });
+    expect(args).toContain("--worktree");
+    expect(args).not.toContain("--settings");
+    expect(claudeArgs({ ...task, mode: "manual" })).not.toContain("--worktree");
   });
   test("lists only trusted folders that exist", () => {
     const home = join(dir, "fake-home");

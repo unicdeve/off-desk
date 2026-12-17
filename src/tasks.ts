@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export const modes = ["manual", "acceptEdits", "auto"] as const;
 export type Mode = (typeof modes)[number];
-export type Task = { dir: string; prompt: string; mode: Mode };
+export type Task = { dir: string; prompt: string; mode: Mode; worktree?: boolean };
 
 export function listProjects(home = homedir()): string[] {
   let projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
@@ -31,11 +31,11 @@ export function listProjects(home = homedir()): string[] {
     .map(([dir]) => dir);
 }
 
-export function claudeArgs({ prompt, mode }: Task, extra: string[] = []): string[] {
+export function claudeArgs({ prompt, mode, worktree }: Task, extra: string[] = []): string[] {
   return [
     "--bg",
-    // By default a background session works in a new git worktree. We want the changes in the folder itself.
-    "--settings", JSON.stringify({ worktree: { bgIsolation: "none" } }),
+    // Unless asked for a worktree, edit the folder itself. A background session would otherwise get its own worktree.
+    ...(worktree ? ["--worktree"] : ["--settings", JSON.stringify({ worktree: { bgIsolation: "none" } })]),
     "--permission-mode", mode,
     ...extra,
     // Everything after this is the prompt, even if it looks like a flag.

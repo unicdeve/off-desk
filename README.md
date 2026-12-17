@@ -54,7 +54,7 @@ Requests show up in the app in both modes. **Away** adds push notifications and 
 - A closed MacBook lid will still put the Mac to sleep.
 - Claude Code only. Codex is planned.
 - Notifications include the start of the command, so it can show on the lock screen (see Roadmap).
-- New tasks edit the chosen folder directly, with no worktree (see Roadmap).
+- New tasks edit the chosen folder directly unless you tick "Use a separate git worktree" (the folder must be a git repo).
 
 ## Roadmap
 
@@ -68,7 +68,6 @@ Planned, not built yet. Roughly in priority order.
 - **Codex support.** Needs an abstraction over the agent for hooks and sessions.
 - **Keep the Mac awake with the lid closed.** A closed lid still sleeps the Mac today.
 - **Hide command text in notifications.** A setting so lock screens show only the tool name.
-- **Optional worktree per new task**, so a phone-started task doesn't edit your working folder.
 - **More tests** for archiving and compacting, new tasks and phone replies.
 - **Document the design assets.** Explain `design/build.mjs` and how it fits the dev workflow.
 - **Real-device pass** on the redesigned UI: iOS Home Screen push, dark theme and small-screen layout.

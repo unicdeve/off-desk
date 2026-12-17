@@ -388,7 +388,7 @@ export function startServer(
           if (!modes.includes(body.mode)) return new Response("Unknown permission mode.", { status: 400 });
           if (!tasks.listProjects().includes(body.dir)) return new Response("That folder isn't one you've trusted in Claude Code.", { status: 400 });
           try {
-            const id = await tasks.startTask({ dir: body.dir, prompt, mode: body.mode as Mode });
+            const id = await tasks.startTask({ dir: body.dir, prompt, mode: body.mode as Mode, worktree: body.worktree === true });
             return Response.json({ id });
           } catch (e: any) {
             console.error("could not start task:", e.message);
